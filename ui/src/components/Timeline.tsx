@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { call, fileUrl } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { editDoc, editScript, exportTalk, patchOverride, refreshCache, refreshSeBank, selectMark, sendChat, toast, toastError, total, upsertMark, useS } from "../state";
 import { player } from "../io/player";
-import { addMedia, addTrack } from "../state/media";
+import { addEditTransition, addMedia, addTrack } from "../state/media";
 import { moveLineTo } from "../logic/voice";
 import { SPEAKERS, clamp, edgeScrollStep, spClass, tc, wheelAct } from "../logic/util";
 import type { Group, Override, Track } from "../types";
 import type { GuideState } from "../gen/GuideState";
 import { DRIFT_HELP, driftText, useCueDrift } from "./drift";
 import { groupSpan, isRecGroup } from "../logic/nest";
-import { TRANS_KINDS, transDur, transKindLabel, transitionSpan } from "../logic/trans";
+import { TRANS_DEFAULT_DUR, TRANS_KINDS, prevClip, transDur, transKindLabel, transitionSpan } from "../logic/trans";
 import { LOCK_HELP } from "../logic/pick";
 import { seLabel } from "../logic/sebank";
 import { mediaClass } from "../logic/media";
@@ -102,6 +103,8 @@ export default function Timeline() {
   const [menu, setMenu] = useState<{ x: number; y: number; key: string } | null>(null);
   // 攻略動画: クリップの無い所の右クリック（t = 出力の秒）・操作の印の右クリック（op = 操作の id）
   const [gmenu, setGmenu] = useState<{ x: number; y: number; t?: number; op?: string } | null>(null);
+  // 素材クリップ（clip）・編集点の切り替え（a・b）の右クリック
+  const [mmenu, setMmenu] = useState<{ x: number; y: number; track: string; clip?: string; a?: string; b?: string } | null>(null);
   const [seBusy, setSeBusy] = useState(false);
   const [talkBusy, setTalkBusy] = useState(false);
   const drift = useCueDrift();
@@ -123,10 +126,10 @@ export default function Timeline() {
   }, [hasDesc, seBank === null]);
 
   // 右クリックのメニューは Esc・外のクリックで閉じる
-  const anyMenu = !!menu || !!gmenu;
+  const anyMenu = !!menu || !!gmenu || !!mmenu;
   useEffect(() => {
     if (!anyMenu) return;
-    const close = () => { setMenu(null); setGmenu(null); };
+    const close = () => { setMenu(null); setGmenu(null); setMmenu(null); };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     const onDown = (e: PointerEvent) => { if (!(e.target as Element | null)?.closest?.(".menu")) close(); };
     window.addEventListener("keydown", onKey);
@@ -492,12 +495,9 @@ export default function Timeline() {
             onPointerDown={drag("move")}
             onContextMenu={(e) => {
               e.preventDefault();
-              if (confirm(`「${c.name}」をタイムラインから削除しますか？`)) {
-                editDoc((d) => {
-                  const t2 = d.tracks.find((x) => x.id === tr.id)!;
-                  t2.clips = t2.clips.filter((x) => x.id !== c.id);
-                });
-              }
+              setMenu(null);
+              setGmenu(null);
+              setMmenu({ x: e.clientX, y: e.clientY, track: tr.id, clip: c.id });
             }}
           >
             {tIn > 0 && <div className="trans-mk in" style={{ width: tIn * zoom }} />}
@@ -525,20 +525,18 @@ export default function Timeline() {
             style={{ left: t0 * zoom, width: Math.max(6, (t1 - t0) * zoom), top: 3, height: Math.max(8, Math.round((row.h - 6) * 0.4)) }}
             title={`切り替え: ${transKindLabel(et.kind)} ${(t1 - t0).toFixed(2)}s
 ${ca.name} → ${cb.name}
-押して選ぶ・右クリックで削除`}
+押して選ぶ・右クリックでメニュー`}
             onPointerDown={(e) => {
               e.stopPropagation();
               useS.setState({ selection: { kind: "trans", track: tr.id, a: et.a, b: et.b } });
             }}
             onContextMenu={(e) => {
               e.preventDefault();
-              if (confirm("切り替えを削除しますか？")) {
-                editDoc((d) => {
-                  const t2 = d.tracks.find((x) => x.id === tr.id);
-                  if (t2) t2.transitions = (t2.transitions ?? []).filter((x) => !(x.a === et.a && x.b === et.b));
-                });
-                useS.setState({ selection: null });
-              }
+              e.stopPropagation();
+              setMenu(null);
+              setGmenu(null);
+              useS.setState({ selection: { kind: "trans", track: tr.id, a: et.a, b: et.b } });
+              setMmenu({ x: e.clientX, y: e.clientY, track: tr.id, a: et.a, b: et.b });
             }}
           >
             <span>{transKindLabel(et.kind)}</span>
@@ -1062,6 +1060,7 @@ ${ca.name} → ${cb.name}
         </div>
       </div>
       {gmenu && guide && <GuideMenu m={gmenu} g={guide} onClose={() => setGmenu(null)} />}
+      {mmenu && <MediaMenu m={mmenu} tracks={doc?.tracks ?? []} onClose={() => setMmenu(null)} />}
       {menu && (
         <div className="menu" style={{ left: menu.x, top: menu.y, position: "fixed" }} onMouseLeave={() => setMenu(null)}>
           <div className="mi" onClick={() => { patchOverride(menu.key, { hidden: !overrides[menu.key]?.hidden }); setMenu(null); }}>{overrides[menu.key]?.hidden ? "表示" : "非表示"}<small>コードは変わりません（Delete キーでも可）</small></div>
@@ -1082,6 +1081,60 @@ ${ca.name} → ${cb.name}
   );
 }
 
+/** 素材クリップ・編集点の切り替えの右クリックメニュー */
+function MediaMenu({ m, tracks, onClose }: { m: { x: number; y: number; track: string; clip?: string; a?: string; b?: string }; tracks: Track[]; onClose: () => void }) {
+  const done = (f: () => void) => () => { onClose(); f(); };
+  const tr = tracks.find((x) => x.id === m.track);
+  if (!tr) return null;
+  const pos = { left: m.x, top: m.y, position: "fixed" as const };
+  if (m.a && m.b) {
+    const ca = tr.clips.find((x) => x.id === m.a);
+    const cb = tr.clips.find((x) => x.id === m.b);
+    if (!ca || !cb) return null;
+    return (
+      <div className="menu" style={pos}>
+        <div className="mi" onClick={done(() => player.seek(cb.start))}>編集点へ移動<small>{ca.name} → {cb.name}</small></div>
+        <hr />
+        <div className="mi" onClick={done(async () => {
+          if (!(await askConfirm("切り替えを削除しますか？"))) return;
+          editDoc((d) => {
+            const t2 = d.tracks.find((x) => x.id === tr.id);
+            if (t2) t2.transitions = (t2.transitions ?? []).filter((x) => !(x.a === ca.id && x.b === cb.id));
+          });
+          useS.setState({ selection: null });
+        })}>切り替えを削除…</div>
+      </div>
+    );
+  }
+  const c = tr.clips.find((x) => x.id === m.clip);
+  if (!c) return null;
+  const visual = tr.kind !== "audio";
+  const prev = visual ? prevClip(tr.clips, c) : null;
+  return (
+    <div className="menu" style={pos}>
+      <div className="mi" onClick={done(() => player.seek(c.start))}>クリップの頭へ移動<small>{tc(c.start)}</small></div>
+      {visual && (
+        <div className="mi" style={prev ? undefined : { opacity: 0.5, cursor: "default" }} onClick={prev ? done(() => {
+          const kind = c.trans_in?.kind || "fade";
+          const dur = c.trans_in && c.trans_in.dur > 0 ? c.trans_in.dur : TRANS_DEFAULT_DUR;
+          const et = addEditTransition({ track: tr.id }, c.id, kind, dur);
+          if (et) useS.setState({ selection: { kind: "trans", track: tr.id, a: et.a, b: et.b } });
+        }) : undefined}>
+          前のクリップから切り替え<small>{prev ? `${prev.name} → ${c.name} の編集点に付けます` : "同じトラックの前にクリップがありません"}</small>
+        </div>
+      )}
+      <hr />
+      <div className="mi" onClick={done(async () => {
+        if (!(await askConfirm(`「${c.name}」をタイムラインから削除しますか？`))) return;
+        editDoc((d) => {
+          const t2 = d.tracks.find((x) => x.id === tr.id);
+          if (t2) t2.clips = t2.clips.filter((x) => x.id !== c.id);
+        });
+      })}>削除…<small>元に戻す（Ctrl+Z）で戻せます</small></div>
+    </div>
+  );
+}
+
 /** 攻略動画のタイムラインの右クリックメニュー（空いた所: 操作を足す / 操作の印: 消す・移動） */
 function GuideMenu({ m, g, onClose }: { m: { x: number; y: number; t?: number; op?: string }; g: GuideState; onClose: () => void }) {
   const done = (f: () => void) => () => { onClose(); f(); };
@@ -1090,7 +1143,7 @@ function GuideMenu({ m, g, onClose }: { m: { x: number; y: number; t?: number; o
     return (
       <div className="menu" style={{ left: m.x, top: m.y, position: "fixed" }}>
         <div className="mi" onClick={done(() => seekOp(id))}>ここへ移動<small>モニターをこの操作の位置へ動かします</small></div>
-        <div className="mi" onClick={done(() => { if (confirm(`操作 ${id} を消しますか？`)) removeOp(id); })}>この操作を消す<small>ほかの操作の番号は変わりません</small></div>
+        <div className="mi" onClick={done(async () => { if (await askConfirm(`操作 ${id} を消しますか？`)) removeOp(id); })}>この操作を消す<small>ほかの操作の番号は変わりません</small></div>
       </div>
     );
   }

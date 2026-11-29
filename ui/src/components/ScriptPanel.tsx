@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { akf } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { editDoc, editScript, redo, relayout, sendChat, stopSynthAll, synthAll, synthLine, toast, toastError, undo, useS } from "../state";
 import { lineKeyAction } from "../logic/linekeys";
 import { player } from "../io/player";
@@ -412,7 +413,7 @@ export default function ScriptPanel() {
               <button
                 className="ghost danger"
                 title="ブロックを削除（ファイルは _backup に残ります）"
-                onClick={() => { if (confirm(`ブロック「${b.title}」を削除しますか？`)) editScript((s) => { s.blocks.splice(bi, 1); }); }}
+                onClick={async () => { if (await askConfirm(`ブロック「${b.title}」を削除しますか？`)) editScript((s) => { s.blocks.splice(bi, 1); }); }}
               >
                 ✕
               </button>

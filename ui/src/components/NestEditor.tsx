@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { akf, call } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { useS } from "../state";
 import { errorMessage } from "../logic/errors.ts";
 import { player } from "../io/player";
@@ -734,8 +735,8 @@ function NestTimeline({ g, nest, o, nkey, sel, setSel, trSel, setTrSel, onAdd }:
                     style={{ background: "transparent", border: 0, padding: 0, color: "inherit", width: 36 }} />
                   <button className={tr.hidden ? "" : "on"} title="表示" onClick={() => editNest(nkey, (nn) => { const x = nn.tracks.find((y) => y.id === tr.id)!; x.hidden = !x.hidden; })}>👁</button>
                   <button className={tr.locked ? "on" : ""} title={LOCK_HELP} onClick={() => editNest(nkey, (nn) => { const x = nn.tracks.find((y) => y.id === tr.id)!; x.locked = !x.locked; })}>{tr.locked ? "🔒" : "🔓"}</button>
-                  <button title="トラックを削除" disabled={n <= 1} onClick={() => {
-                    if (tr.clips.length && !confirm(`トラック「${tr.name}」とその素材 ${tr.clips.length} 個を削除しますか？`)) return;
+                  <button title="トラックを削除" disabled={n <= 1} onClick={async () => {
+                    if (tr.clips.length && !(await askConfirm(`トラック「${tr.name}」とその素材 ${tr.clips.length} 個を削除しますか？`))) return;
                     editNest(nkey, (nn) => { nn.tracks = nn.tracks.filter((x) => x.id !== tr.id); });
                   }}>✕</button>
                 </div>
@@ -798,9 +799,9 @@ function NestTimeline({ g, nest, o, nkey, sel, setSel, trSel, setTrSel, onAdd }:
 ${ca.name} → ${cb.name}
 押して選ぶ・右クリックで削除`}
                         onPointerDown={(e) => { e.stopPropagation(); setSel(null); setTrSel({ a: et.a, b: et.b }); }}
-                        onContextMenu={(e) => {
+                        onContextMenu={async (e) => {
                           e.preventDefault();
-                          if (confirm("切り替えを削除しますか？")) { removeTrans(nkey, { a: et.a, b: et.b }); setTrSel(null); }
+                          if (await askConfirm("切り替えを削除しますか？")) { removeTrans(nkey, { a: et.a, b: et.b }); setTrSel(null); }
                         }}>
                         <span>{transKindLabel(et.kind)}</span>
                       </div>

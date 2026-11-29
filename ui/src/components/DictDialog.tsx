@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { editScript, synthLine, toast, toastError, useS, voiceApi } from "../state";
 import { player } from "../io/player";
+import { askConfirm } from "../io/confirm";
 import { akf, call } from "../io/api";
 import { findLine, setVoice, spVoice, subText, ttsText, voicedLines, voiceOf } from "../logic/voice";
 import { engineOf, has } from "../logic/voiceengine";
@@ -258,7 +259,7 @@ function DictEditor() {
     })();
   };
   const remove = async () => {
-    if (!confirm(`「${edit.surface}」を辞書から削除しますか？`)) return;
+    if (!(await askConfirm(`「${edit.surface}」を辞書から削除しますか？`))) return;
     try {
       await saveEntries((await loadDict(true)).filter((x) => x.surface !== edit.surface));
     } catch (e) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { call, fileUrl } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { cancelChat, chatContext, lastSentChat, reactChat, sceneAt, selectMark, sendChat, toast, toastError, undoExternal, useS } from "../state";
 import { CANCEL_HINT, cancelTarget, cancelTitle, isCancelKey, noticeNote, restoreDraft, shortcutTarget, stateNote } from "../logic/chatcancel";
 import { player } from "../io/player";
@@ -578,7 +579,7 @@ export default function ClaudePanel() {
           </label>
           <span className="grow" />
           <button className="ghost" style={{ fontSize: 11 }} onClick={async () => {
-            if (!confirm("チャットの履歴を削除しますか？（添えた画像も消えます）")) return;
+            if (!(await askConfirm("チャットの履歴を削除しますか？（添えた画像も消えます）"))) return;
             try {
               await call("chat_clear");
               useS.setState({ chat: [] });
