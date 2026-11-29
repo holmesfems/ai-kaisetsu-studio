@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { call } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { failText } from "../logic/errors.ts";
 import { sizeOf } from "./Monitor";
 import { editDoc, holdHist, loadSpeakersInfo, patchOverride, sendChat, setSpeakerVoice, toast, useS } from "../state";
@@ -469,8 +470,8 @@ function SubtitleInspector({ sp }: { sp?: string }) {
             d.subtitle = { ...d.subtitle, speakers: spk };
           })}>字幕の上書きを削除</button>
         ) : (
-          <button className="danger" onClick={() => {
-            if (confirm("共通の字幕の見た目を既定（チャンネルの標準）に戻しますか？話者ごと・セリフごとの設定はそのまま残ります。")) {
+          <button className="danger" onClick={async () => {
+            if (await askConfirm("共通の字幕の見た目を既定（チャンネルの標準）に戻しますか？話者ごと・セリフごとの設定はそのまま残ります。")) {
               editDoc((d) => { d.subtitle = { hidden: d.subtitle?.hidden, speakers: d.subtitle?.speakers }; });
             }
           }}>既定に戻す</button>
@@ -848,7 +849,7 @@ export function EditTransFields({ et, a, b, edit, remove }: {
       <div className="row" style={{ marginTop: 8 }}>
         <button onClick={() => player.seek(b.start)}>編集点へ</button>
         <span className="grow" />
-        <button className="danger" onClick={() => { if (confirm("切り替えを削除しますか？")) remove(); }}>削除</button>
+        <button className="danger" onClick={async () => { if (await askConfirm("切り替えを削除しますか？")) remove(); }}>削除</button>
       </div>
       <div className="section">TRANSITION</div>
       <div className="field">

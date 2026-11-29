@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { call, fileUrl } from "../io/api";
+import { askConfirm } from "../io/confirm";
 import { editDoc, editScript, exportTalk, patchOverride, refreshCache, refreshSeBank, selectMark, sendChat, toast, toastError, total, upsertMark, useS } from "../state";
 import { player } from "../io/player";
 import { addMedia, addTrack } from "../state/media";
@@ -490,9 +491,9 @@ export default function Timeline() {
             style={{ left: start * zoom, width: Math.max(4, dur * zoom - 1), top: 3, height: row.h - 6 }}
             title={`${c.name}\n${tc(start)} – ${tc(start + dur)}${c.loop ? "（ループ）" : ""}${tText}`}
             onPointerDown={drag("move")}
-            onContextMenu={(e) => {
+            onContextMenu={async (e) => {
               e.preventDefault();
-              if (confirm(`「${c.name}」をタイムラインから削除しますか？`)) {
+              if (await askConfirm(`「${c.name}」をタイムラインから削除しますか？`)) {
                 editDoc((d) => {
                   const t2 = d.tracks.find((x) => x.id === tr.id)!;
                   t2.clips = t2.clips.filter((x) => x.id !== c.id);
@@ -530,9 +531,9 @@ ${ca.name} → ${cb.name}
               e.stopPropagation();
               useS.setState({ selection: { kind: "trans", track: tr.id, a: et.a, b: et.b } });
             }}
-            onContextMenu={(e) => {
+            onContextMenu={async (e) => {
               e.preventDefault();
-              if (confirm("切り替えを削除しますか？")) {
+              if (await askConfirm("切り替えを削除しますか？")) {
                 editDoc((d) => {
                   const t2 = d.tracks.find((x) => x.id === tr.id);
                   if (t2) t2.transitions = (t2.transitions ?? []).filter((x) => !(x.a === et.a && x.b === et.b));
@@ -1090,7 +1091,7 @@ function GuideMenu({ m, g, onClose }: { m: { x: number; y: number; t?: number; o
     return (
       <div className="menu" style={{ left: m.x, top: m.y, position: "fixed" }}>
         <div className="mi" onClick={done(() => seekOp(id))}>ここへ移動<small>モニターをこの操作の位置へ動かします</small></div>
-        <div className="mi" onClick={done(() => { if (confirm(`操作 ${id} を消しますか？`)) removeOp(id); })}>この操作を消す<small>ほかの操作の番号は変わりません</small></div>
+        <div className="mi" onClick={done(async () => { if (await askConfirm(`操作 ${id} を消しますか？`)) removeOp(id); })}>この操作を消す<small>ほかの操作の番号は変わりません</small></div>
       </div>
     );
   }
