@@ -44,6 +44,7 @@ const INSTRUCTIONS: &str = r#"AK Studio（解説動画の編集アプリ）と�
   立ち絵は image のトラック（「立ち絵」）、録画は RecWindow の窓に入れるなら media_add の nest にその RecWindow のクリップのキー。
   掛け合いの立ち絵は speaker（トーク1 / トーク2）を付けると、話していない人が少し暗くなる。
   立ち絵などの入り・抜けの動き（ワイプ・グリッチ・スライドなど）は media_update の trans_in / trans_out（演出のコードで描かない）。
+  A→B の切り替え（編集点のトランジション。ワイプの境目が A と B を補い合う）は B に media_update の trans_from_prev（trans_in / trans_out は片側だけの入り・抜け）。media_list の各トラックの transitions に出る。
 - 演出: 1 回の add(...) が 1 つのクリップ（キーは 部品名@c<cue>#<順番>）。clips_list で一覧、render_still で目で見てから直す。
   render_sheet は cue ごとのコマを 16 コマ 1 枚に並べて、流れと抜けを一度に見る（番号は返りの JSON）。sync_report は使った発話同期点の一覧で、
   method が ratio（estimated=true）のものは文字位置からの推定なので、音と合っているか確かめる。
@@ -204,7 +205,7 @@ fn tools() -> Value {
              "trans_in": {"description": "入りのトランジション（media_update の説明を見て）"},
              "trans_out": {"description": "抜けのトランジション"},
              "name": {"type": "string"}}, "required": ["path"]}},
-        {"name": "media_update", "description": "置いた素材を変える（時刻・長さ・位置・倍率・話者・フェード・音量・再生速度 speed（ネストの素材だけ。1 が等速、0.1〜10。長さは変わらないので、素材の同じ範囲を使うなら dur も合わせる）・クロップ crop_l/crop_t/crop_r/crop_b（%。crop: [左, 上, 右, 下] でもよい）・境目のぼかし feather（px）など。patch に変える値だけ。知らない項目はエラーになる）。トランジション（入り trans_in・抜け trans_out）は {kind, dur, dir} か種類だけの文字列、null で外す。kind: fade（フェード）/ slide（dir の側から入る・dir の側へ去る、160px）/ pop（小さく弾んで出る）/ slam（大きく叩きつける）/ wipe（dir の辺から走査線で開く・閉じる。TitleCard と同じ）/ glitch（横ずれ＋色ずれ）。dur は秒（既定 0.35）、dir は left / right / up / down（既定 left）。立ち絵の切り替えは、前のクリップの trans_out と次の trans_in を同じ長さにして、その長さだけ重ねる（wipe / slide は前の dir を次の dir の逆にする。同じ向きだとワイプの途中で背景が見える）",
+        {"name": "media_update", "description": "置いた素材を変える（時刻・長さ・位置・倍率・話者・フェード・音量・再生速度 speed（ネストの素材だけ。1 が等速、0.1〜10。長さは変わらないので、素材の同じ範囲を使うなら dur も合わせる）・クロップ crop_l/crop_t/crop_r/crop_b（%。crop: [左, 上, 右, 下] でもよい）・境目のぼかし feather（px）など。patch に変える値だけ。知らない項目はエラーになる）。トランジション（入り trans_in・抜け trans_out）は {kind, dur, dir} か種類だけの文字列、null で外す。kind: fade（フェード）/ slide（dir の側から入る・dir の側へ去る、160px）/ pop（小さく弾んで出る）/ slam（大きく叩きつける）/ wipe（dir の辺から走査線で開く・閉じる。TitleCard と同じ）/ glitch（横ずれ＋色ずれ）。dur は秒（既定 0.35）、dir は left / right / up / down（既定 left）。A→B の切り替え（編集点のトランジション）は B のクリップに trans_from_prev（{kind, dur, dir, align} か種類だけの文字列、null か \"none\" で外す。一部だけ渡すと今の値に重ねる）。前のクリップ（同じトラックで B より前に始まり、終わりが最も遅いもの）との編集点に付く: 接していればそのまま、重なっていれば A の終わりを B の始まりまで縮めてから、離れていれば「前のクリップと接していません」のエラー。align は center（編集点を中央に。既定）/ start（編集点から始まる）/ end（編集点で終わる）。dur は秒（0 か省略で既定 0.35）、slide / wipe の dir の既定は left。同じ呼び出しで start を動かすと動かした後の位置で付く。あとで A・B を離すと切り替えは消え、A の trans_out・B の trans_in に戻る。trans_in / trans_out は片側だけの入り・抜けに使い、A→B の切り替えを重ねて作らないこと",
 
          "inputSchema": input_schema::<MediaPatch>()},
         {"name": "media_remove", "description": "置いた素材をタイムラインから外す（ファイルは消さない）",
