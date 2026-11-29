@@ -164,6 +164,27 @@ pub struct Track {
     pub muted: bool,
     pub locked: bool,
     pub volume_db: f64,
+    /// 編集点の切り替え（A の終わりと B の始まりが接しているところ。無ければ省く）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<EditTrans>,
+}
+
+/// 編集点の切り替え（A の終わりと B の始まりが接しているところに置く。Premiere のトランジション。中身の計算は trans.rs）
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, TS)]
+#[serde(default)]
+#[ts(export)]
+pub struct EditTrans {
+    /// 前のクリップ（A）と後ろのクリップ（B）の id
+    pub a: String,
+    pub b: String,
+    /// 種類: fade / slide / pop / slam / wipe / glitch（Trans と同じ）
+    pub kind: String,
+    /// 長さ（秒）。0 以下なら既定（0.35 秒）
+    pub dur: f64,
+    /// 向き: B が入ってくる側（slide）／走査線が走り出す側（wipe）。空なら left
+    pub dir: String,
+    /// 配置: center（編集点を中央に。既定）/ start（編集点から始まる）/ end（編集点で終わる）
+    pub align: String,
 }
 
 impl Default for Track {
@@ -177,6 +198,7 @@ impl Default for Track {
             muted: false,
             locked: false,
             volume_db: 0.0,
+            transitions: vec![],
         }
     }
 }

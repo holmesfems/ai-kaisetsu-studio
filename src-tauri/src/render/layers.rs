@@ -2,9 +2,9 @@
 //! 描く（画素を置く）のは compose.rs の側。ここは数と並びを決めるだけで、状態もファイルも持たない。
 //! 式・丸め・計算の順番は、描いた絵が変わらないように切り出す前のまま。
 
-use crate::project::{MediaClip, Track};
+use crate::project::{EditTrans, MediaClip, Track};
 use crate::render::media::Soft;
-use crate::render::trans::{Dir, TransState};
+use crate::render::trans::{self, Dir, Keep, TransState};
 
 /// 拡大した素材の一辺の上限（画素）。超えると描かずにエラーにする
 pub const MAX_IMAGE_PX: u32 = 12000;
@@ -89,6 +89,25 @@ pub fn place(c: &MediaClip, ts: &TransState, scale: f64, origin: (f64, f64), k: 
     ((ox + (c.x + ts.dx) * sx) * scale - w / 2.0, (oy + (c.y + ts.dy) * sy) * scale - h / 2.0, w, h)
 }
 
+/// クロップ（crop_l/t/r/b、%）した後の箱 [x0, y0, x1, y1]。置いた位置 (x, y, w, h) から。
+fn crop_box(c: &MediaClip, x: f64, y: f64, w: f64, h: f64) -> [f64; 4] {
+    let p = |v: f64| v.clamp(0.0, 100.0) / 100.0;
+    [x + w * p(c.crop_l), y + h * p(c.crop_t), x + w * (1.0 - p(c.crop_r)), y + h * (1.0 - p(c.crop_b))]
+}
+
+/// クリップの箱 [x0, y0, x1, y1]（置いた位置＋クロップ。フレームの画素）。素材の大きさ (sw, sh) から。
+/// ワイプの境目を決める「A と B を合わせた箱」の材料（`place` と `crop_region` が使うのと同じ式）
+pub fn clip_box(c: &MediaClip, ts: &TransState, scale: f64, origin: (f64, f64), k: (f64, f64), sw: f64, sh: f64)
+                -> [f64; 4] {
+    let (x, y, w, h) = place(c, ts, scale, origin, k, sw, sh);
+    crop_box(c, x, y, w, h)
+}
+
+/// 2 つの箱を合わせた箱
+pub fn union_box(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
 /// 切り抜きと、ワイプ・ぼかしで決まる、描く範囲。
 pub struct CropRegion {
     /// 描く範囲 [x0, y0, x1, y1]（フレームの画素。呼び出し元の rect との重なり）
@@ -100,38 +119,46 @@ pub struct CropRegion {
 }
 
 /// 置いた位置 (x, y, w, h) から、クロップ（crop_l/t/r/b、%）した後の範囲・ワイプで見える範囲・ぼかしを決める。
+/// ワイプの境目は、`ts.wipe.frame`（編集点の切り替えの A・B を合わせた箱）があればその中、無ければクリップ自身の箱の中。
+/// 残す側は `keep`（Near = 走り出す辺から境目まで、Far = 境目から先）。走査線は Near の側だけ。
 /// rect の外は切る。fscale はフレームの倍率（1920 に対する幅）。
 #[allow(clippy::too_many_arguments)]
 pub fn crop_region(c: &MediaClip, ts: &TransState, x: f64, y: f64, w: f64, h: f64, rect: [i64; 4], fscale: f64)
                    -> CropRegion {
     let mut edge: Option<(f64, bool, [i64; 2])> = None;
-    let p = |v: f64| v.clamp(0.0, 100.0) / 100.0;
-    let cr = [x + w * p(c.crop_l), y + h * p(c.crop_t), x + w * (1.0 - p(c.crop_r)), y + h * (1.0 - p(c.crop_b))];
+    let cr = crop_box(c, x, y, w, h);
     // ワイプ: 見えている範囲（vr）を走査線の側から広げる
     let mut vr = cr;
-    if let Some((k, d)) = ts.wipe {
-        let (cw, ch) = (cr[2] - cr[0], cr[3] - cr[1]);
-        let (pos, vert) = match d {
+    if let Some(wp) = ts.wipe {
+        let k = wp.k;
+        let u = wp.frame.unwrap_or(cr);
+        let (uw, uh) = (u[2] - u[0], u[3] - u[1]);
+        let near = wp.keep == Keep::Near;
+        let (pos, vert) = match wp.dir {
             Dir::Left => {
-                vr[2] = cr[0] + cw * k;
-                (vr[2], true)
+                let pos = u[0] + uw * k;
+                if near { vr[2] = vr[2].min(pos) } else { vr[0] = vr[0].max(pos) }
+                (pos, true)
             }
             Dir::Right => {
-                vr[0] = cr[2] - cw * k;
-                (vr[0], true)
+                let pos = u[2] - uw * k;
+                if near { vr[0] = vr[0].max(pos) } else { vr[2] = vr[2].min(pos) }
+                (pos, true)
             }
             Dir::Up => {
-                vr[3] = cr[1] + ch * k;
-                (vr[3], false)
+                let pos = u[1] + uh * k;
+                if near { vr[3] = vr[3].min(pos) } else { vr[1] = vr[1].max(pos) }
+                (pos, false)
             }
             Dir::Down => {
-                vr[1] = cr[3] - ch * k;
-                (vr[1], false)
+                let pos = u[3] - uh * k;
+                if near { vr[1] = vr[1].max(pos) } else { vr[3] = vr[3].min(pos) }
+                (pos, false)
             }
         };
-        if k > 0.0 && k < 1.0 {
-            let span = if vert { [cr[1].round() as i64, cr[3].round() as i64] }
-                       else { [cr[0].round() as i64, cr[2].round() as i64] };
+        if near && k > 0.0 && k < 1.0 {
+            let span = if vert { [u[1].round() as i64, u[3].round() as i64] }
+                       else { [u[0].round() as i64, u[2].round() as i64] };
             edge = Some((pos, vert, span));
         }
     }
@@ -150,12 +177,68 @@ pub fn crop_region(c: &MediaClip, ts: &TransState, x: f64, y: f64, w: f64, h: f6
 
 /// 素材の動画の、時刻 t に映す素材の秒。ループなら素材の長さ dur（0 より大きいとき）で折り返す
 /// （最後のコマまで。`dur - 1/fps`）。再生速度は `src_time` に入っている。コマ番号にするのは `VideoSource::index_at`
+/// 切り替えでクリップの区間の外（頭より前・終わりより後）を描くときは、素材の頭・終わりを越えたら端のコマで止める。
 pub fn video_src_time(c: &MediaClip, t: f64, dur: f64, fps: f64) -> f64 {
     let mut st = src_time(c, t);
     if c.looped && dur > 0.0 {
         st = st.rem_euclid(dur - 1.0 / fps);
+    } else if dur > 0.0 && (t < c.start || t >= c.start + c.dur) {
+        st = st.clamp(0.0, (dur - 1.0 / fps).max(0.0));
     }
     st
+}
+
+/// トラックの、時刻 t に描く 1 クリップ分。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Draw {
+    /// トラックの clips の中の位置
+    pub clip: usize,
+    pub ts: TransState,
+    /// ワイプの切り替えの相手（A なら B、B なら A）の clips の中の位置。境目を出す箱を A・B で合わせるのに使う
+    pub mate: Option<usize>,
+}
+
+/// トラックの、時刻 t に描くクリップと見え方の並び（下から上の描く順）。素材のトラックと録画の窓のネストの中で共通。
+/// 切り替え（transitions）が無ければ、`clip_live` なクリップを順に `trans::state` で並べるだけ（今までと同じ）。
+/// 切り替えがあれば、接している A・B について、A の抜け・B の入りは使わず、区間の中では A・B を
+/// （区間の外のはみ出し分も含めて）A を先・B を後に描く。区間の外の A・B は、ふつうに出ているときだけ。
+pub fn track_draws(clips: &[MediaClip], transitions: &[EditTrans], t: f64, fps: f64) -> Vec<Draw> {
+    if transitions.is_empty() {
+        return clips.iter().enumerate().filter(|(_, c)| clip_live(c, t))
+            .map(|(i, c)| Draw { clip: i, ts: trans::state(c, t), mate: None }).collect();
+    }
+    // 切り替えを (A の位置, B の位置, 切り替え) にする。クリップが無い・接していない・種類が無いものは無いのと同じ
+    let rs: Vec<(usize, usize, &EditTrans)> = transitions.iter().filter_map(|et| {
+        let ai = clips.iter().position(|c| c.id == et.a)?;
+        let bi = clips.iter().position(|c| c.id == et.b)?;
+        (ai != bi && trans::edit_has_kind(et) && trans::adjacent(&clips[ai], &clips[bi], fps)).then_some((ai, bi, et))
+    }).collect();
+    let is_a = |i: usize| rs.iter().any(|r| r.0 == i);
+    let is_b = |i: usize| rs.iter().any(|r| r.1 == i);
+    let mut done = vec![false; clips.len()];
+    let mut out = vec![];
+    for i in 0..clips.len() {
+        if done[i] {
+            continue;
+        }
+        done[i] = true;
+        let hit = rs.iter().filter(|r| r.0 == i || r.1 == i).find_map(|&(ai, bi, et)| {
+            trans::edit_state_with(et, &clips[ai], &clips[bi], t, !is_b(ai), !is_a(bi)).map(|st| (ai, bi, et, st))
+        });
+        if let Some((ai, bi, et, (sa, sb))) = hit {
+            let wipe = et.kind == "wipe";
+            for (idx, ts, mate) in [(ai, sa, bi), (bi, sb, ai)] {
+                if clips[idx].src.is_empty() || (idx != i && done[idx]) {
+                    continue;
+                }
+                done[idx] = true;
+                out.push(Draw { clip: idx, ts, mate: wipe.then_some(mate) });
+            }
+        } else if clip_live(&clips[i], t) {
+            out.push(Draw { clip: i, ts: trans::state_with(&clips[i], t, !is_b(i), !is_a(i)), mate: None });
+        }
+    }
+    out
 }
 
 /// 置いた位置 (x, y, w, h) の動画を、偶数の大きさに丸めて中心で合わせる。戻りは (幅, 高さ, 置く x, 置く y)。
@@ -208,6 +291,8 @@ mod tests {
     }
 
     use super::*;
+    use crate::project::Trans;
+    use crate::render::trans::Wipe;
 
     fn clip() -> MediaClip {
         MediaClip { src: "a.png".into(), start: 10.0, dur: 5.0, scale: 1.0, ..Default::default() }
@@ -337,7 +422,7 @@ mod tests {
         let c = clip();
         let full = [0, 0, i64::MAX, i64::MAX];
         let wipe = |k: f64, d: Dir| {
-            let ts = TransState { wipe: Some((k, d)), ..ts0() };
+            let ts = TransState { wipe: Some(Wipe { k, dir: d, keep: Keep::Near, frame: None }), ..ts0() };
             crop_region(&c, &ts, 0.0, 0.0, 100.0, 50.0, full, 1.0)
         };
         let r = wipe(0.5, Dir::Left);
@@ -430,5 +515,171 @@ mod tests {
         assert_eq!(nest_visible([400.0, 0.0, 500.0, 100.0], map, 200.0, 100.0, 1.0), None);
         // scale が掛かる
         assert_eq!(nest_visible([0.0, 0.0, 1000.0, 1000.0], map, 200.0, 100.0, 0.5), Some([50, 25, 150, 75]));
+    }
+
+    // ---- 編集点の切り替え ----
+
+    #[test]
+    fn crop_region_wipe_in_shared_frame() {
+        let c = clip();
+        let full = [0, 0, i64::MAX, i64::MAX];
+        // A は左半分（0..100）、B は右にずれた別の箱（60..160）。合わせた箱は 0..160
+        let frame = Some([0.0, 0.0, 160.0, 50.0]);
+        let ts = |keep: Keep, k: f64| TransState { wipe: Some(Wipe { k, dir: Dir::Left, keep, frame }), ..ts0() };
+        // 境目は U の 0 + 160 * 0.5 = 80。B（Near）は 60..80、A（Far）は 80..100
+        let b = crop_region(&c, &ts(Keep::Near, 0.5), 60.0, 0.0, 100.0, 50.0, full, 1.0);
+        assert_eq!(b.rect, [60, 0, 80, 50]);
+        assert_eq!(b.edge, Some((80.0, true, [0, 50])));
+        let a = crop_region(&c, &ts(Keep::Far, 0.5), 0.0, 0.0, 100.0, 50.0, full, 1.0);
+        assert_eq!(a.rect, [80, 0, 100, 50]);
+        // 走査線は B の側だけ
+        assert!(a.edge.is_none());
+        // k=0 は A だけ、k=1 は B だけ
+        let b0 = crop_region(&c, &ts(Keep::Near, 0.0), 60.0, 0.0, 100.0, 50.0, full, 1.0).rect;
+        assert!(b0[2] <= b0[0]);
+        assert_eq!(crop_region(&c, &ts(Keep::Far, 0.0), 0.0, 0.0, 100.0, 50.0, full, 1.0).rect, [0, 0, 100, 50]);
+        let b1 = crop_region(&c, &ts(Keep::Near, 1.0), 60.0, 0.0, 100.0, 50.0, full, 1.0);
+        assert_eq!(b1.rect, [60, 0, 160, 50]);
+        assert!(b1.edge.is_none());
+        let a1 = crop_region(&c, &ts(Keep::Far, 1.0), 0.0, 0.0, 100.0, 50.0, full, 1.0);
+        assert!(a1.rect[0] >= a1.rect[2]);
+    }
+
+    #[test]
+    fn crop_region_wipe_boundary_same_for_a_and_b_in_every_dir() {
+        let c = clip();
+        let full = [0, 0, i64::MAX, i64::MAX];
+        let frame = Some([10.0, 20.0, 210.0, 120.0]);
+        for d in [Dir::Left, Dir::Right, Dir::Up, Dir::Down] {
+            let mk = |keep| TransState { wipe: Some(Wipe { k: 0.3, dir: d, keep, frame }), ..ts0() };
+            // 同じ大きさの A・B（どちらも U と同じ箱）なら、B と A がぴったり補い合う
+            let b = crop_region(&c, &mk(Keep::Near), 10.0, 20.0, 200.0, 100.0, full, 1.0).rect;
+            let a = crop_region(&c, &mk(Keep::Far), 10.0, 20.0, 200.0, 100.0, full, 1.0).rect;
+            let (area_b, area_a) = ((b[2] - b[0]) * (b[3] - b[1]), (a[2] - a[0]) * (a[3] - a[1]));
+            assert_eq!(area_a + area_b, 200 * 100, "{d:?}");
+        }
+    }
+
+    #[test]
+    fn clip_box_matches_place_and_crop() {
+        let mut c = clip();
+        c.x = 400.0;
+        c.y = 300.0;
+        c.scale = 0.5;
+        c.crop_l = 10.0;
+        c.crop_b = 25.0;
+        let ts = TransState { dx: 5.0, scale: 1.2, ..ts0() };
+        let (x, y, w, h) = place(&c, &ts, 0.5, (0.0, 0.0), (1.0, 1.0), 800.0, 400.0);
+        let b = clip_box(&c, &ts, 0.5, (0.0, 0.0), (1.0, 1.0), 800.0, 400.0);
+        assert_eq!(b, [x + w * 0.1, y, x + w, y + h * 0.75]);
+        // crop_region の範囲と同じ箱（rect は整数に丸められる）
+        let r = crop_region(&c, &ts, x, y, w, h, [0, 0, i64::MAX, i64::MAX], 0.5).rect;
+        assert_eq!(r, [b[0].round() as i64, b[1].round() as i64, b[2].round() as i64, b[3].round() as i64]);
+        assert_eq!(union_box([0.0, 5.0, 10.0, 20.0], [-2.0, 6.0, 8.0, 30.0]), [-2.0, 5.0, 10.0, 30.0]);
+    }
+
+    #[test]
+    fn video_src_time_holds_at_ends_outside_clip() {
+        let mut c = clip(); // start 10, dur 5
+        c.src_in = 1.0;
+        // 区間の外（頭より前）は素材の頭（0 秒）で止まる
+        assert_eq!(video_src_time(&c, 5.0, 4.0, 30.0), 0.0);
+        assert!((video_src_time(&c, 9.5, 4.0, 30.0) - 0.5).abs() < 1e-9);
+        // 終わりより後は最後のコマで止まる
+        assert!((video_src_time(&c, 40.0, 4.0, 30.0) - (4.0 - 1.0 / 30.0)).abs() < 1e-9);
+        // 区間の中は今までと同じ（素材より長くても clamp しない）
+        assert!((video_src_time(&c, 14.9, 4.0, 30.0) - 5.9).abs() < 1e-9);
+        // ループは折り返す
+        c.looped = true;
+        assert!(video_src_time(&c, 9.0, 4.0, 30.0) >= 0.0);
+    }
+
+    fn mc(id: &str, start: f64, dur: f64) -> MediaClip {
+        MediaClip { id: id.into(), src: format!("{id}.png"), start, dur, scale: 1.0, ..Default::default() }
+    }
+
+    fn et(kind: &str, align: &str, dur: f64) -> EditTrans {
+        EditTrans { a: "a".into(), b: "b".into(), kind: kind.into(), dur, dir: "left".into(), align: align.into() }
+    }
+
+    #[test]
+    fn track_draws_without_transitions_is_as_before() {
+        let clips = vec![mc("a", 0.0, 5.0), mc("b", 3.0, 5.0), mc("c", 20.0, 1.0)];
+        for t in [0.0, 2.9, 3.0, 4.99, 5.0, 7.5, 8.0, 20.5] {
+            let got = track_draws(&clips, &[], t, 30.0);
+            let want: Vec<Draw> = clips.iter().enumerate().filter(|(_, c)| clip_live(c, t))
+                .map(|(i, c)| Draw { clip: i, ts: trans::state(c, t), mate: None }).collect();
+            assert_eq!(got, want, "t={t}");
+        }
+        // 外れた切り替え（接していない・クリップが無い）も無いのと同じ
+        let far = vec![mc("a", 0.0, 5.0), mc("b", 9.0, 5.0)];
+        let stale = [et("fade", "center", 1.0), EditTrans { a: "x".into(), b: "y".into(), kind: "fade".into(), ..Default::default() }];
+        for t in [4.9, 5.0, 9.2] {
+            assert_eq!(track_draws(&far, &stale, t, 30.0), track_draws(&far, &[], t, 30.0));
+        }
+    }
+
+    #[test]
+    fn track_draws_a_then_b_inside_window_even_if_b_listed_first() {
+        // トラックの中の順番が B, A でも、区間の中は A を先・B を後
+        let clips = vec![mc("b", 5.0, 5.0), mc("a", 0.0, 5.0)];
+        let e = et("fade", "center", 1.0);
+        let d = track_draws(&clips, &[e.clone()], 4.8, 30.0);
+        // 区間の中: B がまだ始まっていなくても描く（はみ出し分）
+        assert_eq!(d.iter().map(|x| clips[x.clip].id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        let d = track_draws(&clips, &[e.clone()], 5.2, 30.0);
+        // A は終わっているが、区間の中なので描く
+        assert_eq!(d.iter().map(|x| clips[x.clip].id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        // 区間の外
+        let d = track_draws(&clips, &[e.clone()], 3.0, 30.0);
+        assert_eq!(d.len(), 1);
+        assert_eq!(clips[d[0].clip].id, "a");
+        let d = track_draws(&clips, &[e], 7.0, 30.0);
+        assert_eq!(d.len(), 1);
+        assert_eq!(clips[d[0].clip].id, "b");
+    }
+
+    #[test]
+    fn track_draws_skips_own_out_and_in_while_transition_exists() {
+        let mut a = mc("a", 0.0, 5.0);
+        let mut b = mc("b", 5.0, 5.0);
+        a.trans_out = Trans { kind: "fade".into(), dur: 1.0, dir: String::new() };
+        b.trans_in = Trans { kind: "fade".into(), dur: 1.0, dir: String::new() };
+        let clips = vec![a, b];
+        // 区間の外でも、切り替えがあるあいだは A の抜け・B の入りを使わない（A は終わりぎわまで全部見える）
+        let d = track_draws(&clips, &[et("fade", "start", 0.5)], 4.9, 30.0);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].ts.alpha, 1.0);
+        // 切り替えが無ければ A の抜けが効く
+        assert!(track_draws(&clips, &[], 4.9, 30.0)[0].ts.alpha < 1.0);
+    }
+
+    #[test]
+    fn track_draws_wipe_has_mates() {
+        let clips = vec![mc("a", 0.0, 5.0), mc("b", 5.0, 5.0)];
+        let d = track_draws(&clips, &[et("wipe", "center", 1.0)], 5.0, 30.0);
+        assert_eq!(d.len(), 2);
+        assert_eq!((d[0].clip, d[0].mate), (0, Some(1)));
+        assert_eq!((d[1].clip, d[1].mate), (1, Some(0)));
+        assert_eq!(d[0].ts.wipe.unwrap().keep, Keep::Far);
+        assert_eq!(d[1].ts.wipe.unwrap().keep, Keep::Near);
+        // フェードに相手は要らない
+        let d = track_draws(&clips, &[et("fade", "center", 1.0)], 5.0, 30.0);
+        assert!(d.iter().all(|x| x.mate.is_none()));
+    }
+
+    #[test]
+    fn track_draws_chain_a_b_c() {
+        // A→B→C で B は両方の切り替えに入る。B の入り・抜けはどちらも使わない
+        let clips = vec![mc("a", 0.0, 5.0), mc("b", 5.0, 5.0), mc("c", 10.0, 5.0)];
+        let t1 = et("fade", "center", 1.0);
+        let t2 = EditTrans { a: "b".into(), b: "c".into(), kind: "fade".into(), dur: 1.0, ..Default::default() };
+        let ts = [t1, t2];
+        let ids = |t: f64| track_draws(&clips, &ts, t, 30.0).iter().map(|x| clips[x.clip].id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(2.0), ["a"]);
+        assert_eq!(ids(5.0), ["a", "b"]);
+        assert_eq!(ids(7.0), ["b"]);
+        assert_eq!(ids(10.0), ["b", "c"]);
+        assert_eq!(ids(12.0), ["c"]);
     }
 }

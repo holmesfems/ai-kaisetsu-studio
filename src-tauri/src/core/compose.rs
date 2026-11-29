@@ -154,11 +154,12 @@ impl Core {
                     self.draw_nests_where(&mut fr, &doc, t, scale, video_cache, &|k| layers::nest_below_fx(k, &keys));
                 }
                 Layer::Media(i) => {
-                    for c in doc.tracks[i].clips.iter() {
-                        if !layers::clip_live(c, t) {
-                            continue;
-                        }
-                        let ts = crate::render::trans::state(c, t);
+                    let tr = &doc.tracks[i];
+                    let mut draws = layers::track_draws(&tr.clips, &tr.transitions, t, self.fps());
+                    self.resolve_wipe_frames(&mut draws, &tr.clips, scale, (0.0, 0.0), (1.0, 1.0));
+                    for d in draws {
+                        let c = &tr.clips[d.clip];
+                        let ts = d.ts;
                         if ts.alpha <= 0.001 {
                             continue;
                         }
@@ -197,6 +198,40 @@ impl Core {
             }
         }
         Ok(fr)
+    }
+
+    /// 素材の大きさ（切り替えのワイプの箱を出すため）。読めない・映像でないときは None（箱はクリップ自身のまま）
+    fn source_size(&self, c: &crate::project::MediaClip) -> Option<(f64, f64)> {
+        if MediaPool::is_image(&c.src) {
+            let img = self.media.image(&c.src).ok()?;
+            Some((img.full.w as f64, img.full.h as f64))
+        } else if !MediaPool::is_audio(&c.src) {
+            let v = self.media.video(&c.src).ok()?;
+            v.info.has_video.then(|| (v.info.w as f64, v.info.h as f64))
+        } else {
+            None
+        }
+    }
+
+    /// 編集点のワイプは、A と B の箱（置いた位置＋クロップ）を合わせた箱の中で境目を決める。その箱を入れる。
+    /// origin・k は録画の窓の中の素材のとき（ふつうの素材は (0, 0)・(1, 1)）
+    fn resolve_wipe_frames(&self, draws: &mut [layers::Draw], clips: &[crate::project::MediaClip], scale: f64,
+                           origin: (f64, f64), k: (f64, f64)) {
+        if draws.iter().all(|d| d.mate.is_none()) {
+            return;
+        }
+        let boxes: Vec<Option<[f64; 4]>> = draws.iter().map(|d| {
+            let c = &clips[d.clip];
+            let (sw, sh) = self.source_size(c)?;
+            Some(layers::clip_box(c, &d.ts, scale, origin, k, sw, sh))
+        }).collect();
+        for i in 0..draws.len() {
+            let Some(m) = draws[i].mate else { continue };
+            let Some(j) = draws.iter().position(|d| d.clip == m) else { continue };
+            if let (Some(a), Some(b), Some(w)) = (boxes[i], boxes[j], draws[i].ts.wipe.as_mut()) {
+                w.frame = Some(layers::union_box(a, b));
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -284,11 +319,11 @@ impl Core {
                 if tr.hidden {
                     continue;
                 }
-                for c in tr.clips.iter() {
-                    if !layers::clip_live(c, t) {
-                        continue;
-                    }
-                    let ts = crate::render::trans::state(c, t);
+                let mut draws = layers::track_draws(&tr.clips, &tr.transitions, t, self.fps());
+                self.resolve_wipe_frames(&mut draws, &tr.clips, scale, (ox, oy), (sx, sy));
+                for d in draws {
+                    let c = &tr.clips[d.clip];
+                    let ts = d.ts;
                     let a = ts.alpha * wa;
                     if a <= 0.001 {
                         continue;

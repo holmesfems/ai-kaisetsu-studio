@@ -127,8 +127,13 @@ fn patch_trans_in(cur: &mut Trans, v: &Value) -> Result<()> {
 }
 
 fn track_json(t: &Track) -> Value {
+    // 編集点の切り替え（A→B。B の trans_from_prev で付ける）
+    let transitions: Vec<Value> = t.transitions.iter()
+        .map(|e| json!({"a": e.a, "b": e.b, "kind": e.kind, "dur": e.dur, "dir": e.dir, "align": e.align}))
+        .collect();
     json!({"id": t.id, "kind": t.kind, "name": t.name, "hidden": t.hidden, "muted": t.muted, "locked": t.locked,
-           "volume_db": t.volume_db, "clips": t.clips.iter().map(clip_json).collect::<Vec<_>>()})
+           "volume_db": t.volume_db, "clips": t.clips.iter().map(clip_json).collect::<Vec<_>>(),
+           "transitions": transitions})
 }
 
 /// 素材トラックとネストの一覧（Claude に見せる形）。
@@ -435,12 +440,121 @@ fn find<'a>(doc: &'a mut ProjectDoc, id: &str) -> Option<(&'a mut Vec<MediaClip>
     None
 }
 
+/// 全トラック（本体とネスト）の編集点の切り替えを整える（動かした・消したあとに呼ぶ。render::trans::normalize_transitions）
+pub fn normalize_all(doc: &mut ProjectDoc, fps: f64) {
+    use crate::render::trans::{normalize_transitions, revert_cross_track};
+    revert_cross_track(&mut doc.tracks);
+    for n in doc.nests.values_mut() {
+        revert_cross_track(&mut n.tracks);
+    }
+    for t in doc.tracks.iter_mut().chain(doc.nests.values_mut().flat_map(|n| n.tracks.iter_mut())) {
+        normalize_transitions(t, fps);
+    }
+}
+
+/// 前のクリップとの編集点の切り替え（media_update の trans_from_prev）。
+/// 種類だけの文字列か {kind, dur, dir, align}（足りない値は今のまま）。null・"none"・kind が "none" で外す。
+/// 前のクリップは画面の prevClip と同じ（B より前に始まるもののうち、終わりが最も遅いもの）。
+/// 接していればその編集点に作り、重なっていれば A の終わりを B の始まりまで縮めてから作り、離れていればエラー
+fn apply_from_prev(doc: &mut ProjectDoc, id: &str, v: &Value, fps: f64) -> Result<()> {
+    use crate::project::EditTrans;
+    let track = doc
+        .tracks
+        .iter_mut()
+        .chain(doc.nests.values_mut().flat_map(|n| n.tracks.iter_mut()))
+        .find(|t| t.clips.iter().any(|c| c.id == id))
+        .ok_or_else(|| not_found(format!("素材のクリップ {id} が無い")))?;
+    let removing = match v {
+        Value::Null => true,
+        Value::String(k) => k.is_empty() || k == "none",
+        Value::Object(o) => o.get("kind").and_then(|x| x.as_str()).is_some_and(|k| k.is_empty() || k == "none"),
+        _ => return Err(bad_input(format!("trans_from_prev は種類の文字列か {{kind, dur, dir, align}}、null で外す"))),
+    };
+    if removing {
+        track.transitions.retain(|e| e.b != id);
+        return Ok(());
+    }
+    let bi = track.clips.iter().position(|c| c.id == id).unwrap_or(0);
+    let b_start = track.clips[bi].start;
+    let mut ai: Option<usize> = None;
+    for (i, x) in track.clips.iter().enumerate() {
+        if x.id == id || x.start >= b_start {
+            continue;
+        }
+        if ai.map_or(true, |j| x.start + x.dur > track.clips[j].start + track.clips[j].dur) {
+            ai = Some(i);
+        }
+    }
+    let ai = ai.ok_or_else(|| bad_input(format!("同じトラックの前にクリップがありません")))?;
+    let a_id = track.clips[ai].id.clone();
+    // 今の値に patch する（別の前のクリップとの古い切り替えは使わない）
+    let mut et = track.transitions.iter().find(|e| e.b == id && e.a == a_id).cloned()
+        .unwrap_or_else(|| EditTrans { a: a_id.clone(), b: id.to_string(), ..Default::default() });
+    let kind_err = |k: &str| bad_input(format!("トランジションの種類 {k} は無い（{} のどれか）", TRANS_KINDS.join(" / ")));
+    match v {
+        Value::String(k) => {
+            if !TRANS_KINDS.contains(&k.as_str()) {
+                return Err(kind_err(k));
+            }
+            et.kind = k.clone();
+        }
+        _ => {
+            if let Some(k) = v.get("kind").and_then(|x| x.as_str()) {
+                if !TRANS_KINDS.contains(&k) {
+                    return Err(kind_err(k));
+                }
+                et.kind = k.into();
+            }
+            if let Some(d) = num(v, "dur") {
+                et.dur = d.clamp(0.0, 10.0);
+            }
+            if let Some(d) = v.get("dir").and_then(|x| x.as_str()) {
+                if !["", "left", "right", "up", "down"].contains(&d) {
+                    return Err(bad_input(format!("dir は left / right / up / down")));
+                }
+                et.dir = d.into();
+            }
+            if let Some(a) = v.get("align").and_then(|x| x.as_str()) {
+                if !["", "center", "start", "end"].contains(&a) {
+                    return Err(bad_input(format!("align は center / start / end")));
+                }
+                et.align = if a == "center" { String::new() } else { a.into() };
+            }
+            if et.kind.is_empty() {
+                return Err(bad_input(format!("trans_from_prev の kind（{}）が要る", TRANS_KINDS.join(" / "))));
+            }
+        }
+    }
+    if matches!(et.kind.as_str(), "slide" | "wipe") && et.dir.is_empty() {
+        et.dir = "left".into();
+    }
+    // 接している・重なっている・離れている
+    if !crate::render::trans::adjacent(&track.clips[ai], &track.clips[bi], fps) {
+        let a = &mut track.clips[ai];
+        if a.start + a.dur > b_start {
+            a.dur = (((b_start - a.start) * 1000.0).round() / 1000.0).max(0.05);
+        } else {
+            return Err(bad_input(format!("前のクリップと接していません（前のクリップ {a_id} は {:.3} 秒で終わり、このクリップは {b_start:.3} 秒から）",
+                                         a.start + a.dur)));
+        }
+    }
+    track.transitions.retain(|e| e.b != id);
+    track.transitions.push(et);
+    Ok(())
+}
+
 pub fn update(core: &Core, id: &str, patch: &Value) -> Result<Value> {
     let mut doc = core.doc().ok_or_else(crate::app::error::no_project)?;
-    check_keys(patch, &[])?;
+    check_keys(patch, &["trans_from_prev"])?;
     let (clips, i) = find(&mut doc, id).ok_or_else(|| not_found(format!("素材のクリップ {id} が無い（media_list で確かめて）")))?;
     apply_patch(&mut clips[i], patch)?;
-    let out = clip_json(&clips[i]);
+    // 位置の patch のあとに切り替えを付ける（同じ呼び出しで動かして付けられるように）
+    if let Some(v) = patch.get("trans_from_prev") {
+        apply_from_prev(&mut doc, id, v, core.fps())?;
+    }
+    normalize_all(&mut doc, core.fps());
+    // 返すのは整えた後のクリップ（離れて片側の入り・抜けに戻ったぶんも入る）
+    let out = find(&mut doc, id).map(|(clips, i)| clip_json(&clips[i])).unwrap_or(Value::Null);
     core.set_doc_and_notify(doc)?;
     Ok(json!({"ok": true, "clip": out}))
 }
@@ -449,6 +563,7 @@ pub fn remove(core: &Core, id: &str) -> Result<Value> {
     let mut doc = core.doc().ok_or_else(crate::app::error::no_project)?;
     let (clips, i) = find(&mut doc, id).ok_or_else(|| not_found(format!("素材のクリップ {id} が無い")))?;
     let c = clips.remove(i);
+    normalize_all(&mut doc, core.fps());
     core.set_doc_and_notify(doc)?;
     Ok(json!({"ok": true, "removed": c.name}))
 }
@@ -483,6 +598,13 @@ mod tests {
     }
 
     #[test]
+    fn trans_from_prev_is_only_for_update() {
+        // media_add は受けない（前のクリップが決まらないので）
+        assert!(check_keys(&json!({"trans_from_prev": "fade"}), &["path"]).is_err());
+        assert!(check_keys(&json!({"trans_from_prev": "fade"}), &["trans_from_prev"]).is_ok());
+    }
+
+    #[test]
     fn patch_transitions() {
         let mut c = MediaClip::default();
         apply_patch(&mut c, &json!({"trans_in": "wipe", "trans_out": {"kind": "slide", "dur": 0.5, "dir": "right"}})).unwrap();
@@ -499,5 +621,118 @@ mod tests {
         assert!(apply_patch(&mut c, &json!({"trans_in": "spin"})).is_err());
         assert!(apply_patch(&mut c, &json!({"trans_in": {"kind": "slide", "dir": "diagonal"}})).is_err());
         assert!(apply_patch(&mut c, &json!({"trans_in": {"dur": 0.3}})).is_err());
+    }
+
+    fn two_clip_doc(gap: f64) -> ProjectDoc {
+        let mut doc = ProjectDoc::default();
+        doc.tracks.push(Track {
+            id: "t".into(),
+            clips: vec![
+                MediaClip { id: "a".into(), start: 0.0, dur: 5.0, ..Default::default() },
+                MediaClip { id: "b".into(), start: 5.0 + gap, dur: 5.0, ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        doc
+    }
+
+    #[test]
+    fn from_prev_attach_patch_remove() {
+        let mut doc = two_clip_doc(0.0);
+        apply_from_prev(&mut doc, "b", &json!("wipe"), 30.0).unwrap();
+        let et = &doc.tracks[0].transitions[0];
+        assert_eq!((et.a.as_str(), et.b.as_str(), et.kind.as_str(), et.dir.as_str()), ("a", "b", "wipe", "left"));
+        // 一部だけ変える
+        apply_from_prev(&mut doc, "b", &json!({"dur": 0.6, "align": "start", "dir": "right"}), 30.0).unwrap();
+        assert_eq!(doc.tracks[0].transitions.len(), 1);
+        let et = &doc.tracks[0].transitions[0];
+        assert_eq!((et.kind.as_str(), et.dur, et.dir.as_str(), et.align.as_str()), ("wipe", 0.6, "right", "start"));
+        apply_from_prev(&mut doc, "b", &json!({"align": "center"}), 30.0).unwrap();
+        assert_eq!(doc.tracks[0].transitions[0].align, "");
+        // 不正な値は何も変えない
+        assert!(apply_from_prev(&mut doc, "b", &json!({"align": "middle"}), 30.0).is_err());
+        assert!(apply_from_prev(&mut doc, "b", &json!({"kind": "spin"}), 30.0).is_err());
+        assert!(apply_from_prev(&mut doc, "b", &json!({"dir": "x"}), 30.0).is_err());
+        assert_eq!(doc.tracks[0].transitions[0].dur, 0.6);
+        // 外す
+        apply_from_prev(&mut doc, "b", &json!("none"), 30.0).unwrap();
+        assert!(doc.tracks[0].transitions.is_empty());
+        apply_from_prev(&mut doc, "b", &json!("fade"), 30.0).unwrap();
+        apply_from_prev(&mut doc, "b", &Value::Null, 30.0).unwrap();
+        assert!(doc.tracks[0].transitions.is_empty());
+        // 新規で kind が無いオブジェクトはエラー
+        assert!(apply_from_prev(&mut doc, "b", &json!({"dur": 0.3}), 30.0).is_err());
+    }
+
+    #[test]
+    fn from_prev_overlap_shrinks_a_and_gap_errors() {
+        let mut doc = two_clip_doc(-1.0);
+        apply_from_prev(&mut doc, "b", &json!({"kind": "fade", "dur": 0.5}), 30.0).unwrap();
+        assert_eq!(doc.tracks[0].clips[0].dur, 4.0);
+        assert_eq!(doc.tracks[0].transitions.len(), 1);
+        let mut doc = two_clip_doc(2.0);
+        let e = apply_from_prev(&mut doc, "b", &json!("fade"), 30.0).unwrap_err();
+        assert!(e.to_string().contains("前のクリップと接していません"), "{e}");
+        assert!(doc.tracks[0].transitions.is_empty());
+    }
+
+    #[test]
+    fn from_prev_without_prev_errors() {
+        let mut doc = two_clip_doc(0.0);
+        let e = apply_from_prev(&mut doc, "a", &json!("fade"), 30.0).unwrap_err();
+        assert!(e.to_string().contains("同じトラックの前にクリップがありません"), "{e}");
+        assert!(apply_from_prev(&mut doc, "zzz", &json!("fade"), 30.0).is_err());
+    }
+
+    #[test]
+    fn from_prev_reverts_to_one_sided_when_moved_away() {
+        let mut doc = two_clip_doc(0.0);
+        apply_from_prev(&mut doc, "b", &json!({"kind": "slide", "dur": 0.4, "dir": "right"}), 30.0).unwrap();
+        // B を離す（media_update の start の patch と同じ）
+        let (clips, i) = find(&mut doc, "b").unwrap();
+        apply_patch(&mut clips[i], &json!({"start": 8.0})).unwrap();
+        normalize_all(&mut doc, 30.0);
+        assert!(doc.tracks[0].transitions.is_empty());
+        let t = &doc.tracks[0].clips;
+        assert_eq!((t[1].trans_in.kind.as_str(), t[1].trans_in.dir.as_str()), ("slide", "right"));
+        assert_eq!((t[0].trans_out.kind.as_str(), t[0].trans_out.dir.as_str()), ("slide", "left"));
+    }
+
+    #[test]
+    fn from_prev_works_in_nest_and_lists() {
+        let mut doc = ProjectDoc::default();
+        let mut n = Nest::default();
+        n.tracks.push(two_clip_doc(0.0).tracks.remove(0));
+        doc.nests.insert("RecWindow@c1#1".into(), n);
+        apply_from_prev(&mut doc, "b", &json!("glitch"), 30.0).unwrap();
+        assert_eq!(doc.nests["RecWindow@c1#1"].tracks[0].transitions.len(), 1);
+        let s = summary(&doc);
+        let tr = &s["nests"][0]["tracks"][0]["transitions"][0];
+        assert_eq!((tr["a"].as_str(), tr["b"].as_str(), tr["kind"].as_str(), tr["align"].as_str()),
+                   (Some("a"), Some("b"), Some("glitch"), Some("")));
+    }
+
+    #[test]
+    fn normalize_all_cleans_main_and_nest_tracks() {
+        use crate::project::{EditTrans, Nest};
+        let mk = |gap: f64| Track {
+            clips: vec![
+                MediaClip { id: "a".into(), start: 0.0, dur: 5.0, ..Default::default() },
+                MediaClip { id: "b".into(), start: 5.0 + gap, dur: 5.0, ..Default::default() },
+            ],
+            transitions: vec![EditTrans { a: "a".into(), b: "b".into(), kind: "fade".into(), dur: 0.5, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut doc = ProjectDoc::default();
+        doc.tracks.push(mk(0.0));
+        doc.tracks.push(mk(3.0));
+        let mut n = Nest::default();
+        n.tracks.push(mk(3.0));
+        doc.nests.insert("RecWindow@c1#1".into(), n);
+        normalize_all(&mut doc, 30.0);
+        assert_eq!(doc.tracks[0].transitions.len(), 1);
+        assert!(doc.tracks[1].transitions.is_empty() && doc.tracks[1].clips[1].trans_in.kind == "fade");
+        let nt = &doc.nests["RecWindow@c1#1"].tracks[0];
+        assert!(nt.transitions.is_empty() && nt.clips[0].trans_out.kind == "fade");
     }
 }

@@ -227,6 +227,1141 @@
       "out": {}
     }
   ],
+  "edit_trans_normalize": {
+    "cases": [
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.033333333333333,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.033333333333333,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 4.966666666666667,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 4.966666666666667,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.05,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.5,
+                "kind": "fade"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.05,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.5,
+                "kind": "fade"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 4.9,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "end",
+              "b": "b",
+              "dir": "",
+              "dur": 0.4,
+              "kind": "pop"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.4,
+                "kind": "pop"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 4.9,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.4,
+                "kind": "pop"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "right",
+              "dur": 0.6,
+              "kind": "wipe"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "left",
+                "dur": 0.6,
+                "kind": "wipe"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "right",
+                "dur": 0.6,
+                "kind": "wipe"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "start",
+              "b": "b",
+              "dir": "up",
+              "dur": 0.6,
+              "kind": "slide"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "down",
+                "dur": 0.6,
+                "kind": "slide"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "up",
+                "dur": 0.6,
+                "kind": "slide"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "start",
+              "b": "b",
+              "dir": "",
+              "dur": 0.6,
+              "kind": "slide"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "right",
+                "dur": 0.6,
+                "kind": "slide"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.6,
+                "kind": "slide"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "",
+              "b": "b",
+              "dir": "down",
+              "dur": 0.6,
+              "kind": "wipe"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "up",
+                "dur": 0.6,
+                "kind": "wipe"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "down",
+                "dur": 0.6,
+                "kind": "wipe"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "left",
+              "dur": 0.6,
+              "kind": "glitch"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.6,
+                "kind": "glitch"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.6,
+                "kind": "glitch"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.0,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.0,
+                "kind": "fade"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.0,
+                "kind": "fade"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.12345,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.123,
+                "kind": "fade"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.123,
+                "kind": "fade"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 1.0,
+                "kind": "slam"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 1.0,
+                "kind": "pop"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "",
+                "dur": 0.5,
+                "kind": "fade"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": {
+                "dir": "",
+                "dur": 0.5,
+                "kind": "fade"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            },
+            {
+              "a": "a",
+              "align": "start",
+              "b": "b",
+              "dir": "left",
+              "dur": 0.3,
+              "kind": "wipe"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "start",
+              "b": "b",
+              "dir": "left",
+              "dur": 0.3,
+              "kind": "wipe"
+            }
+          ]
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 9.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            },
+            {
+              "a": "a",
+              "align": "start",
+              "b": "b",
+              "dir": "left",
+              "dur": 0.3,
+              "kind": "slide"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "right",
+                "dur": 0.3,
+                "kind": "slide"
+              }
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 9.0,
+              "trans_in": {
+                "dir": "left",
+                "dur": 0.3,
+                "kind": "slide"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 3.0,
+              "id": "c",
+              "start": 12.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            },
+            {
+              "a": "b",
+              "align": "center",
+              "b": "c",
+              "dir": "left",
+              "dur": 0.5,
+              "kind": "wipe"
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": {
+                "dir": "right",
+                "dur": 0.5,
+                "kind": "wipe"
+              }
+            },
+            {
+              "dur": 3.0,
+              "id": "c",
+              "start": 12.0,
+              "trans_in": {
+                "dir": "left",
+                "dur": 0.5,
+                "kind": "wipe"
+              },
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": "fade"
+            }
+          ]
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": [
+            {
+              "a": "a",
+              "align": "center",
+              "b": "b",
+              "dir": "",
+              "dur": 0.5,
+              "kind": ""
+            }
+          ]
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 8.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      },
+      {
+        "in": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        },
+        "out": {
+          "clips": [
+            {
+              "dur": 5.0,
+              "id": "a",
+              "start": 0.0,
+              "trans_in": null,
+              "trans_out": null
+            },
+            {
+              "dur": 5.0,
+              "id": "b",
+              "start": 5.0,
+              "trans_in": null,
+              "trans_out": null
+            }
+          ],
+          "transitions": []
+        }
+      }
+    ],
+    "fps": 30.0
+  },
   "group_span": [
     {
       "a": 10.0,
@@ -1454,6 +2589,294 @@
     ],
     "default_dur": 0.35
   },
+  "transition_span": [
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "center",
+        "b": "b",
+        "dir": "",
+        "dur": 0.5,
+        "kind": "fade"
+      },
+      "span": [
+        4.75,
+        5.25
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "",
+        "b": "b",
+        "dir": "",
+        "dur": 0.5,
+        "kind": "fade"
+      },
+      "span": [
+        4.75,
+        5.25
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "start",
+        "b": "b",
+        "dir": "",
+        "dur": 0.5,
+        "kind": "fade"
+      },
+      "span": [
+        5.0,
+        5.5
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "end",
+        "b": "b",
+        "dir": "",
+        "dur": 0.5,
+        "kind": "fade"
+      },
+      "span": [
+        4.5,
+        5.0
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "center",
+        "b": "b",
+        "dir": "left",
+        "dur": 0.0,
+        "kind": "wipe"
+      },
+      "span": [
+        4.825,
+        5.175
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "start",
+        "b": "b",
+        "dir": "left",
+        "dur": -1.0,
+        "kind": "wipe"
+      },
+      "span": [
+        5.0,
+        5.35
+      ]
+    },
+    {
+      "a": {
+        "dur": 0.4,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 0.4
+      },
+      "et": {
+        "a": "a",
+        "align": "center",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        0.0,
+        0.8
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 0.6,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "center",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        4.4,
+        5.6
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 0.6,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "start",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        5.0,
+        5.6
+      ]
+    },
+    {
+      "a": {
+        "dur": 0.3,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 0.3
+      },
+      "et": {
+        "a": "a",
+        "align": "start",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        0.3,
+        2.3
+      ]
+    },
+    {
+      "a": {
+        "dur": 0.3,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 5.0,
+        "start": 0.3
+      },
+      "et": {
+        "a": "a",
+        "align": "end",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        0.0,
+        0.3
+      ]
+    },
+    {
+      "a": {
+        "dur": 5.0,
+        "start": 0.0
+      },
+      "b": {
+        "dur": 0.3,
+        "start": 5.0
+      },
+      "et": {
+        "a": "a",
+        "align": "end",
+        "b": "b",
+        "dir": "left",
+        "dur": 2.0,
+        "kind": "slide"
+      },
+      "span": [
+        3.0,
+        5.0
+      ]
+    },
+    {
+      "a": {
+        "dur": 3.5,
+        "start": 1.25
+      },
+      "b": {
+        "dur": 2.0,
+        "start": 4.75
+      },
+      "et": {
+        "a": "a",
+        "align": "center",
+        "b": "b",
+        "dir": "",
+        "dur": 0.35,
+        "kind": "glitch"
+      },
+      "span": [
+        4.575,
+        4.925
+      ]
+    }
+  ],
   "window_box": [
     {
       "base": [

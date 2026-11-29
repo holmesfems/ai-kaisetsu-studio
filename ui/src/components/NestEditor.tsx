@@ -9,8 +9,9 @@ import { useS } from "../state";
 import { errorMessage } from "../logic/errors.ts";
 import { player } from "../io/player";
 import { clamp, isFormControl, isTextEntry, releaseFocus, tc, wheelAct } from "../logic/util";
-import { CropFields, Num, Num2, TransFields } from "./Inspector";
-import { linkSwitch, prevClip } from "../logic/trans";
+import { CropFields, EditTransFields, FadeFields, Num, Num2, TransFields } from "./Inspector";
+import { edgeHasTransition, findTransition, transKindLabel, transitionSpan } from "../logic/trans";
+import { addEditTransition } from "../state/media";
 import { IMAGE_EXTS, VIDEO_EXTS, isImg } from "../logic/media";
 import type { Group, MediaClip, Nest, NestFit, Override, Track } from "../types";
 import {
@@ -58,12 +59,29 @@ const isTyping = () => isTextEntry(document.activeElement as HTMLInputElement | 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const MAX_PX_PER_SEC = 600; // ネストのタイムラインの最大ズーム（1 フレーム 20px）
 
+type TrSel = { a: string; b: string } | null;
+
+/** ネストの中の編集点の切り替えを外す（クリップの id で探す。トラックをまたがない） */
+function removeTrans(nkey: string, t: { a: string; b: string }) {
+  editNest(nkey, (n) => {
+    for (const tr of n.tracks) {
+      if (tr.transitions?.some((x) => x.a === t.a && x.b === t.b)) {
+        tr.transitions = tr.transitions.filter((x) => !(x.a === t.a && x.b === t.b));
+        if (!tr.transitions.length) delete tr.transitions;
+      }
+    }
+  });
+}
+
 export default function NestEditor() {
   const key = useS((s) => s.nestKey);
   const desc = useS((s) => s.desc);
   const o = useS((s) => (key ? s.overrides[key] : undefined));
   const nest = useS((s) => (key ? s.project?.doc.nests?.[key] : undefined));
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSelRaw] = useState<string | null>(null);
+  // 選んでいる編集点の切り替え（A・B の id。同じネストの中）。クリップを選ぶと外れる
+  const [trSel, setTrSel] = useState<TrSel>(null);
+  const setSel = useCallback((id: string | null) => { setSelRaw(id); setTrSel(null); }, []);
   const [showFx, setShowFx] = useState(true);
   const g = desc?.groups.find((x) => x.key === key);
   const close = useCallback(() => useS.setState({ nestKey: null }), []);
@@ -86,6 +104,12 @@ export default function NestEditor() {
       const ctrl = e.ctrlKey || e.metaKey;
       const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
       if (e.key === "Escape") { stop(); close(); return; }
+      if (!sel && trSel && (e.key === "Delete" || e.key === "Backspace") && key) {
+        stop();
+        removeTrans(key, trSel);
+        setTrSel(null);
+        return;
+      }
       if (!sel) return;
       if (e.key === "Delete" || e.key === "Backspace") { stop(); deleteClip(key, sel); setSel(null); }
       else if (ctrl && (e.key === "d" || e.key === "D")) { stop(); const id = duplicateClip(key, sel); if (id) setSel(id); }
@@ -97,7 +121,7 @@ export default function NestEditor() {
     };
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
-  }, [key, sel, close]);
+  }, [key, sel, trSel, close]);
 
   // エクスプローラーからのドロップ（本体のタイムラインはこの画面を開いている間は受けない）
   useEffect(() => {
@@ -188,9 +212,9 @@ export default function NestEditor() {
               <button className="danger" disabled={!sel} onClick={() => { if (sel) deleteClip(key, sel); setSel(null); }} title="Delete">削除</button>
             </div>
           </div>
-          <NestInspector g={g} nest={nest} o={o} nkey={key} sel={sel} setSel={setSel} />
+          <NestInspector g={g} nest={nest} o={o} nkey={key} sel={sel} setSel={setSel} trSel={trSel} setTrSel={setTrSel} />
         </div>
-        <NestTimeline g={g} nest={nest} o={o} nkey={key} sel={sel} setSel={setSel} onAdd={pickFiles} />
+        <NestTimeline g={g} nest={nest} o={o} nkey={key} sel={sel} setSel={setSel} trSel={trSel} setTrSel={setTrSel} onAdd={pickFiles} />
       </div>
     </div>
   );
@@ -449,9 +473,9 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
 }
 
 // ====================================================================== タイムライン（窓が出ている区間だけ）
-type TlProps = { g: Group; nest: Nest; o?: Override; nkey: string; sel: string | null; setSel: (id: string | null) => void; onAdd: () => void };
+type TlProps = { g: Group; nest: Nest; o?: Override; nkey: string; sel: string | null; setSel: (id: string | null) => void; trSel: TrSel; setTrSel: (t: TrSel) => void; onAdd: () => void };
 
-function NestTimeline({ g, nest, o, nkey, sel, setSel, onAdd }: TlProps) {
+function NestTimeline({ g, nest, o, nkey, sel, setSel, trSel, setTrSel, onAdd }: TlProps) {
   const t = useS((s) => s.t);
   const wrap = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(900);
@@ -760,6 +784,28 @@ function NestTimeline({ g, nest, o, nkey, sel, setSel, onAdd }: TlProps) {
                       </div>
                     );
                   })}
+                  {(tr.transitions ?? []).map((et) => {
+                    const ca = tr.clips.find((x) => x.id === et.a);
+                    const cb = tr.clips.find((x) => x.id === et.b);
+                    if (!ca || !cb) return null;
+                    const [t0, t1] = transitionSpan(et, ca, cb);
+                    if (t1 <= t0) return null;
+                    const on = !sel && trSel?.a === et.a && trSel?.b === et.b;
+                    return (
+                      <div key={`tr-${et.a}-${et.b}`} className={`edit-tr ${on ? "sel" : ""}`}
+                        style={{ left: X(t0), width: Math.max(6, (t1 - t0) * zoom), top: 3, height: Math.max(8, Math.round((ROW - 6) * 0.4)) }}
+                        title={`切り替え: ${transKindLabel(et.kind)} ${(t1 - t0).toFixed(2)}s
+${ca.name} → ${cb.name}
+押して選ぶ・右クリックで削除`}
+                        onPointerDown={(e) => { e.stopPropagation(); setSel(null); setTrSel({ a: et.a, b: et.b }); }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          if (confirm("切り替えを削除しますか？")) { removeTrans(nkey, { a: et.a, b: et.b }); setTrSel(null); }
+                        }}>
+                        <span>{transKindLabel(et.kind)}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -772,9 +818,9 @@ function NestTimeline({ g, nest, o, nkey, sel, setSel, onAdd }: TlProps) {
 }
 
 // ====================================================================== 調整（選んだクリップ・ネストの設定）
-type InspProps = { g: Group; nest: Nest; o?: Override; nkey: string; sel: string | null; setSel: (id: string | null) => void };
+type InspProps = { g: Group; nest: Nest; o?: Override; nkey: string; sel: string | null; setSel: (id: string | null) => void; trSel: TrSel; setTrSel: (t: TrSel) => void };
 
-function NestInspector({ g, nest, o, nkey, sel, setSel }: InspProps) {
+function NestInspector({ g, nest, o, nkey, sel, setSel, trSel, setTrSel }: InspProps) {
   const t = useS((s) => s.t);
   const f = sel ? findClip(nest, sel) : null;
   const [info, setInfo] = useState<{ w: number; h: number; dur: number; image: boolean } | null>(null);
@@ -787,6 +833,25 @@ function NestInspector({ g, nest, o, nkey, sel, setSel }: InspProps) {
   const m = nestMap(nest, box);
   const [a, b] = windowSpan(g, o);
   const shift = o?.shift || 0;
+
+  if (!f && trSel) {
+    const tt = nest.tracks.find((x) => findTransition(x, trSel.a, trSel.b));
+    const et = findTransition(tt, trSel.a, trSel.b);
+    const ca = tt?.clips.find((x) => x.id === trSel.a);
+    const cb = tt?.clips.find((x) => x.id === trSel.b);
+    if (tt && et && ca && cb) {
+      return (
+        <div className="nest-insp">
+          <EditTransFields et={et} a={ca} b={cb}
+            edit={(fn) => editNest(nkey, (n) => {
+              const x = findTransition(n.tracks.find((y) => y.id === tt.id), trSel.a, trSel.b);
+              if (x) fn(x);
+            })}
+            remove={() => { removeTrans(nkey, trSel); setTrSel(null); }} />
+        </div>
+      );
+    }
+  }
 
   if (f) {
     const c = f.c;
@@ -815,15 +880,15 @@ function NestInspector({ g, nest, o, nkey, sel, setSel }: InspProps) {
           <Num label="速度" value={Math.round(clipSpeed(c) * 1000) / 10} def={100} step={5} unit="%" min={SPEED_MIN * 100} max={SPEED_MAX * 100}
             onCommit={(v) => editNest(nkey, (n) => { const x = findClip(n, c.id); if (x) setSpeed(x.c, (v ?? 100) / 100); })} />
         )}
-        <Num label="フェードイン" value={c.fade_in} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_in")(v ?? 0)} min={0} max={10} />
-        <Num label="フェードアウト" value={c.fade_out} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_out")(v ?? 0)} min={0} max={10} />
+        <FadeFields c={c} edges={edgeHasTransition(f.tr, c.id)} set={set} />
         <TransFields
           c={c}
           edit={(fn) => editNest(nkey, (n) => { const x = findClip(n, c.id); if (x) fn(x.c); })}
-          onSwitch={prevClip(f.tr.clips, c) ? (kind, dur) => editNest(nkey, (n) => {
-            const x = findClip(n, c.id);
-            if (x) linkSwitch(x.tr.clips, c.id, kind, dur);
-          }) : undefined}
+          edges={edgeHasTransition(f.tr, c.id)}
+          onSwitch={(kind, dur) => {
+            const et = addEditTransition({ nest: nkey, track: f.tr.id }, c.id, kind, dur);
+            if (et) { setSel(null); setTrSel({ a: et.a, b: et.b }); }
+          }}
         />
         <div className="section">MOTION（キャンバス {nest.w}×{nest.h} の座標）</div>
         <Num2 label="位置" unit="px" min={-4000} max={8000}

@@ -3,12 +3,13 @@ import type { Snapshot } from "../gen/Snapshot";
 import { call } from "../io/api";
 import { deepEq } from "../logic/history";
 import { mergeOverride } from "../logic/overrides";
+import { normalizeDocTransitions } from "../logic/trans";
 import type { Override, ProjectDoc, SeBank } from "../types";
 import { applyExternal, pushHist, stripAuto } from "./history";
 import { bumpBack, receiveLayout, relayout, setAcked } from "./script";
 import { refreshGuide } from "./guide";
 import { clearRegen } from "./voice";
-import { toastError, useS } from "./store";
+import { fpsOf, toastError, useS } from "./store";
 
 const get = useS.getState;
 const set = useS.setState;
@@ -69,9 +70,15 @@ export function editDoc(fn: (d: ProjectDoc) => void, hist = true) {
   if (!p) return;
   if (hist) pushHist();
   const doc = structuredClone(p.doc);
-  fn(doc);
+  // どの編集（ドラッグ・トリム・削除・分割など）のあとも、離れた・消えた切り替えを片側の入り・抜けに戻す。
+  // やり直し用に残す関数にも同じ整えを含める
+  const run = (d: ProjectDoc) => {
+    fn(d);
+    normalizeDocTransitions(d, fpsOf(get()));
+  };
+  run(doc);
   set({ project: { ...p, doc } });
-  pendingDocEdits.push(fn);
+  pendingDocEdits.push(run);
   clearTimeout(docTimer);
   // 送るのは発火した時点の doc（作った時点の doc を送ると、その間に来た Claude の変更を消してしまう）
   docTimer = window.setTimeout(() => {
