@@ -3,6 +3,7 @@
 import { call } from "../io/api";
 import { onceKeys, urlFileName } from "../io/notify";
 import { splitSrcIn } from "../logic/nestcalc";
+import { repointOnSplit } from "../logic/trans";
 import { findClip, free, groupSpan, NEST_DEFAULT, newTrack, windowBoxOf, windowSpan } from "../logic/nest";
 import { insertPlacement, isAud, type Placement } from "../logic/media";
 import { nid } from "../logic/voice";
@@ -142,6 +143,7 @@ export function splitClip(key: string, id: string, t: number): string | null {
     c.fade_out = 0;
     delete c.trans_out;
     tr.clips.push(right);
+    repointOnSplit(tr, id, right.id);
   });
   return right.id;
 }

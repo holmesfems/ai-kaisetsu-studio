@@ -770,6 +770,17 @@ function GuiClipEditor({ clip }: { clip: any }) {
   );
 }
 
+/** フェードイン・フェードアウト（本体のトラックとネストで共通）。編集点の切り替えがある辺のフェードは使われないので灰色にする */
+export function FadeFields({ c, edges, set }: { c: MediaClip; edges?: { start: boolean; end: boolean }; set: (k: "fade_in" | "fade_out") => (v: number | undefined) => void }) {
+  const one = (k: "fade_in" | "fade_out", label: string, off?: boolean) => (
+    <div style={off ? { opacity: 0.45, pointerEvents: "none" } : undefined} aria-disabled={off || undefined} title={off ? "切り替えが優先されます" : undefined}>
+      <Num label={label} value={c[k]} def={0} step={0.05} unit="秒" onCommit={(v) => set(k)(v ?? 0)} min={0} max={10} />
+      {off && <div className="dim2" style={{ fontSize: 11 }}>切り替えが優先されます</div>}
+    </div>
+  );
+  return <>{one("fade_in", "フェードイン", edges?.start)}{one("fade_out", "フェードアウト", edges?.end)}</>;
+}
+
 /** 入り・抜けのトランジション（素材クリップ。本体のトラックとネストで共通）。onSwitch があれば「前のクリップから切り替え」も出す */
 export function TransFields({ c, edit, onSwitch, edges }: {
   c: MediaClip; edit: (fn: (cc: MediaClip) => void) => void; onSwitch?: (kind: string, dur: number) => void;
@@ -912,8 +923,7 @@ export function MediaInspector({ trackId, c }: { trackId: string; c: MediaClip }
       {!isImg && (
         <div className="field"><label>ループ</label><input type="checkbox" checked={c.loop} onChange={(e) => set("loop")(e.target.checked)} /><span /></div>
       )}
-      <Num label="フェードイン" value={c.fade_in} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_in")(v ?? 0)} min={0} max={10} />
-      <Num label="フェードアウト" value={c.fade_out} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_out")(v ?? 0)} min={0} max={10} />
+      <FadeFields c={c} edges={edgeHasTransition(doc.tracks.find((x) => x.id === trackId), c.id)} set={set} />
       {isAudio ? (
         <>
           <div className="section">AUDIO</div>

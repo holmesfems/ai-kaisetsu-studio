@@ -9,7 +9,7 @@ import { useS } from "../state";
 import { errorMessage } from "../logic/errors.ts";
 import { player } from "../io/player";
 import { clamp, isFormControl, isTextEntry, releaseFocus, tc, wheelAct } from "../logic/util";
-import { CropFields, EditTransFields, Num, Num2, TransFields } from "./Inspector";
+import { CropFields, EditTransFields, FadeFields, Num, Num2, TransFields } from "./Inspector";
 import { edgeHasTransition, findTransition, transKindLabel, transitionSpan } from "../logic/trans";
 import { addEditTransition } from "../state/media";
 import { IMAGE_EXTS, VIDEO_EXTS, isImg } from "../logic/media";
@@ -793,7 +793,7 @@ function NestTimeline({ g, nest, o, nkey, sel, setSel, trSel, setTrSel, onAdd }:
                     const on = !sel && trSel?.a === et.a && trSel?.b === et.b;
                     return (
                       <div key={`tr-${et.a}-${et.b}`} className={`edit-tr ${on ? "sel" : ""}`}
-                        style={{ left: X(t0), width: Math.max(6, (t1 - t0) * zoom), top: 3, height: ROW - 6 }}
+                        style={{ left: X(t0), width: Math.max(6, (t1 - t0) * zoom), top: 3, height: Math.max(8, Math.round((ROW - 6) * 0.4)) }}
                         title={`切り替え: ${transKindLabel(et.kind)} ${(t1 - t0).toFixed(2)}s
 ${ca.name} → ${cb.name}
 押して選ぶ・右クリックで削除`}
@@ -880,8 +880,7 @@ function NestInspector({ g, nest, o, nkey, sel, setSel, trSel, setTrSel }: InspP
           <Num label="速度" value={Math.round(clipSpeed(c) * 1000) / 10} def={100} step={5} unit="%" min={SPEED_MIN * 100} max={SPEED_MAX * 100}
             onCommit={(v) => editNest(nkey, (n) => { const x = findClip(n, c.id); if (x) setSpeed(x.c, (v ?? 100) / 100); })} />
         )}
-        <Num label="フェードイン" value={c.fade_in} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_in")(v ?? 0)} min={0} max={10} />
-        <Num label="フェードアウト" value={c.fade_out} def={0} step={0.05} unit="秒" onCommit={(v) => set("fade_out")(v ?? 0)} min={0} max={10} />
+        <FadeFields c={c} edges={edgeHasTransition(f.tr, c.id)} set={set} />
         <TransFields
           c={c}
           edit={(fn) => editNest(nkey, (n) => { const x = findClip(n, c.id); if (x) fn(x.c); })}

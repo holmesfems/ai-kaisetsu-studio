@@ -522,7 +522,7 @@ export default function Timeline() {
           <div
             key={`tr-${et.a}-${et.b}`}
             className={`edit-tr ${sel ? "sel" : ""}`}
-            style={{ left: t0 * zoom, width: Math.max(6, (t1 - t0) * zoom), top: 3, height: row.h - 6 }}
+            style={{ left: t0 * zoom, width: Math.max(6, (t1 - t0) * zoom), top: 3, height: Math.max(8, Math.round((row.h - 6) * 0.4)) }}
             title={`切り替え: ${transKindLabel(et.kind)} ${(t1 - t0).toFixed(2)}s
 ${ca.name} → ${cb.name}
 押して選ぶ・右クリックで削除`}

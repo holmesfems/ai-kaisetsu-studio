@@ -90,6 +90,15 @@ export function transitionSpan(et: Pick<EditTrans, "dur" | "align">, a: { start:
   return [cut - d / 2, cut + d / 2];
 }
 
+/** 切り替えを A の抜け・B の入りに戻す（同じ種類・長さ。向きのある種類は B の入りに dir、A の抜けにその逆）。A・B のどちらかが無ければ、ある方だけ。Rust は trans::revert_one_sided */
+function revertOneSided(et: EditTrans, a?: MediaClip, b?: MediaClip) {
+  if (!hasKind(et.kind)) return;
+  const dur = r3(Math.max(0, et.dur));
+  const hd = transHasDir(et.kind);
+  if (b) b.trans_in = { kind: et.kind, dur, dir: hd ? et.dir : "" };
+  if (a) a.trans_out = { kind: et.kind, dur, dir: hd ? TRANS_OPPOSITE[et.dir || "left"] ?? "right" : "" };
+}
+
 /**
  * トラックの切り替えを整える（編集のたびに呼ぶ。Rust は trans::normalize_transitions で、見本 ui_rules.json の edit_trans_normalize で縛っている）。
  * - A か B が無い → 切り替えを消す
@@ -111,23 +120,59 @@ export function normalizeTransitions(track: Track, fps: number) {
       return;
     }
     // 離れた: 片側ずつの入り・抜けに戻す
-    if (hasKind(et.kind)) {
-      const dur = r3(Math.max(0, et.dur));
-      const hd = transHasDir(et.kind);
-      const dirIn = hd ? et.dir : "";
-      const dirOut = hd ? TRANS_OPPOSITE[et.dir || "left"] ?? "right" : "";
-      b.trans_in = { kind: et.kind, dur, dir: dirIn };
-      a.trans_out = { kind: et.kind, dur, dir: dirOut };
-    }
+    revertOneSided(et, a, b);
   });
   if (kept.length) track.transitions = kept;
   else delete track.transitions;
 }
 
+/**
+ * 同じ入れ物（本体のトラック群・1 つのネストのトラック群）の中で、A か B が切り替えのあるトラックから出て別のトラックに移ったものを、
+ * 片側の入り・抜けに戻して切り替えを外す（どこにも無いクリップは触らない。切り替えは normalizeTransitions が消す）。Rust は trans::revert_cross_track
+ */
+export function revertCrossTrack(tracks: Track[]) {
+  const find = (id: string) => {
+    for (const t of tracks) {
+      const c = t.clips.find((x) => x.id === id);
+      if (c) return c;
+    }
+    return undefined;
+  };
+  for (const t of tracks) {
+    if (!t.transitions?.length) continue;
+    const kept: EditTrans[] = [];
+    for (const et of t.transitions) {
+      const here = t.clips.some((c) => c.id === et.a) && t.clips.some((c) => c.id === et.b);
+      if (here) {
+        kept.push(et);
+        continue;
+      }
+      const a = find(et.a);
+      const b = find(et.b);
+      if (a || b) revertOneSided(et, a, b);
+      // 両方どこにも無ければ捨てる（kept に入れない）
+    }
+    if (kept.length) t.transitions = kept;
+    else delete t.transitions;
+  }
+}
+
 /** 回のデータのすべてのトラック（本体とネストの中）の切り替えを整える。editDoc が編集のたびに呼ぶ */
 export function normalizeDocTransitions(doc: ProjectDoc, fps: number) {
+  revertCrossTrack(doc.tracks);
   for (const t of doc.tracks) normalizeTransitions(t, fps);
-  for (const n of Object.values(doc.nests ?? {})) for (const t of n.tracks) normalizeTransitions(t, fps);
+  for (const n of Object.values(doc.nests ?? {})) {
+    revertCrossTrack(n.tracks);
+    for (const t of n.tracks) normalizeTransitions(t, fps);
+  }
+}
+
+/**
+ * クリップ X を左（id を保つ）と右（rightId）に分けたあとの切り替えの付け替え（分割の編集の中で呼ぶ）。
+ * a が X の切り替えは、右半分が B に接するようになるので a を右半分にする。b が X の切り替えは左半分のまま。
+ */
+export function repointOnSplit(track: Track, oldId: string, rightId: string) {
+  for (const et of track.transitions ?? []) if (et.a === oldId) et.a = rightId;
 }
 
 export type AddTransResult = { ok: true; et: EditTrans; shrunk: boolean } | { ok: false; error: string };

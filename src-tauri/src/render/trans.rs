@@ -177,14 +177,15 @@ pub fn state(c: &MediaClip, t: f64) -> TransState {
     state_with(c, t, true, true)
 }
 
-/// `state` の、入り・抜けのトランジションを使うか選べる版（編集点の切り替えがある辺は使わない）。
+/// `state` の、入り・抜けを使うか選べる版。編集点の切り替えがある辺は、その辺の trans_* も fade_* も使わない
+/// （use_in = false なら trans_in と fade_in、use_out = false なら trans_out と fade_out を飛ばす）。
 pub fn state_with(c: &MediaClip, t: f64, use_in: bool, use_out: bool) -> TransState {
     let mut st = TransState { alpha: c.opacity, dx: 0.0, dy: 0.0, scale: 1.0, wipe: None, glitch: 0.0 };
     // 今までのフェード（直線）
-    if c.fade_in > 0.0 {
+    if use_in && c.fade_in > 0.0 {
         st.alpha *= ((t - c.start) / c.fade_in).clamp(0.0, 1.0);
     }
-    if c.fade_out > 0.0 {
+    if use_out && c.fade_out > 0.0 {
         st.alpha *= ((c.start + c.dur - t) / c.fade_out).clamp(0.0, 1.0);
     }
     let di = if use_in { trans_dur(&c.trans_in, c.dur) } else { 0.0 };
@@ -233,7 +234,7 @@ pub fn transition_span(et: &EditTrans, a: &MediaClip, b: &MediaClip) -> [f64; 2]
 }
 
 /// 編集点の切り替えの時刻 t の見え方 (A, B)。区間の外（t0 未満・t1 以上）なら None。
-/// A の抜け・B の入りは使わない前提で、それ以外（opacity・fade_in/out など）はクリップごとに今までどおり掛ける。
+/// A の抜け・B の入り（trans_* も fade_* も）は使わない前提で、それ以外（opacity・反対の辺のフェードなど）はクリップごとに今までどおり掛ける。
 #[allow(dead_code)] // 合成は edit_state_with を使う。画面・MCP・テストの入口として残す
 pub fn edit_state(et: &EditTrans, a: &MediaClip, b: &MediaClip, t: f64, _fps: f64) -> Option<(TransState, TransState)> {
     edit_state_with(et, a, b, t, true, true)
@@ -287,6 +288,54 @@ fn has_dir(kind: &str) -> bool {
     kind == "slide" || kind == "wipe"
 }
 
+/// 切り替えを片側ずつの入り・抜けに戻した値 (B の入り, A の抜け)。種類が無ければ None。
+/// 向きのある種類は B の入りに dir、A の抜けにその逆。画面の `revertOneSided` と同じ
+fn one_sided(et: &EditTrans) -> Option<(Trans, Trans)> {
+    if !edit_has_kind(et) {
+        return None;
+    }
+    let dur = r3(et.dur.max(0.0));
+    let (dir_in, dir_out) = if has_dir(&et.kind) {
+        (et.dir.clone(), Dir::parse(&et.dir).opposite().name().to_string())
+    } else {
+        (String::new(), String::new())
+    };
+    Some((Trans { kind: et.kind.clone(), dur, dir: dir_in }, Trans { kind: et.kind.clone(), dur, dir: dir_out }))
+}
+
+/// 同じ入れ物（本体のトラック群・1 つのネストのトラック群）の中で、A か B が切り替えのあるトラックから出て別のトラックに移った切り替えを、
+/// あるクリップの入り・抜けに戻して外す（両方どこにも無いものはただ消す）。画面の `revertCrossTrack` と同じ。
+/// 同じトラックに A も B もあるものは触らない（その整えは normalize_transitions）
+pub fn revert_cross_track(tracks: &mut [Track]) {
+    let find = |tracks: &[Track], id: &str| -> Option<(usize, usize)> {
+        tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
+    };
+    for ti in 0..tracks.len() {
+        if tracks[ti].transitions.is_empty() {
+            continue;
+        }
+        let all = std::mem::take(&mut tracks[ti].transitions);
+        let mut kept = vec![];
+        for et in all {
+            let here = |id: &str| tracks[ti].clips.iter().any(|c| c.id == id);
+            if here(&et.a) && here(&et.b) {
+                kept.push(et);
+                continue;
+            }
+            let (pa, pb) = (find(tracks, &et.a), find(tracks, &et.b));
+            if let Some((t_in, t_out)) = one_sided(&et) {
+                if let Some((tj, ci)) = pb {
+                    tracks[tj].clips[ci].trans_in = t_in;
+                }
+                if let Some((tj, ci)) = pa {
+                    tracks[tj].clips[ci].trans_out = t_out;
+                }
+            }
+        }
+        tracks[ti].transitions = kept;
+    }
+}
+
 /// トラックの切り替えを整える（編集のたびに呼ぶ。画面の `normalizeTransitions` と見本で縛っている）。
 /// - A か B が無い → 切り替えを消す
 /// - A と B が接していない → 切り替えを消し、A の抜けと B の入りに同じ種類・長さを付ける
@@ -313,15 +362,9 @@ pub fn normalize_transitions(track: &mut Track, fps: f64) {
             continue;
         }
         // 離れた: 片側ずつの入り・抜けに戻す
-        if edit_has_kind(et) {
-            let dur = r3(et.dur.max(0.0));
-            let (dir_in, dir_out) = if has_dir(&et.kind) {
-                (et.dir.clone(), Dir::parse(&et.dir).opposite().name().to_string())
-            } else {
-                (String::new(), String::new())
-            };
-            track.clips[bi].trans_in = Trans { kind: et.kind.clone(), dur, dir: dir_in };
-            track.clips[ai].trans_out = Trans { kind: et.kind.clone(), dur, dir: dir_out };
+        if let Some((t_in, t_out)) = one_sided(et) {
+            track.clips[bi].trans_in = t_in;
+            track.clips[ai].trans_out = t_out;
         }
     }
     track.transitions = kept;
@@ -451,6 +494,58 @@ mod tests {
         assert!(state(&c, 11.0).wipe.is_none());
         assert!(state(&c, 13.95).glitch > 0.5);
         assert_eq!(state(&c, 12.0).glitch, 0.0);
+    }
+
+    fn fade_edit(dur: f64, kind: &str) -> EditTrans {
+        EditTrans { a: "a".into(), b: "b".into(), kind: kind.into(), dur, dir: "left".into(), align: "center".into() }
+    }
+
+    fn ab() -> (MediaClip, MediaClip) {
+        let a = MediaClip { id: "a".into(), src: "a.png".into(), start: 0.0, dur: 4.0, fade_out: 0.5, ..Default::default() };
+        let b = MediaClip { id: "b".into(), src: "b.png".into(), start: 4.0, dur: 4.0, fade_in: 0.5, ..Default::default() };
+        (a, b)
+    }
+
+    /// 切り替えのある辺の fade_out / fade_in は使わない: 区間の中で A + B = 1、ワイプの A（Far）は A の終わりを過ぎても出る
+    #[test]
+    fn edit_transition_ignores_fades_on_its_edge() {
+        let (a, b) = ab();
+        let et = fade_edit(1.0, "fade");
+        for t in [3.5, 3.8, 4.0, 4.2, 4.49] {
+            let (sa, sb) = edit_state(&et, &a, &b, t, 30.0).unwrap();
+            assert!((sa.alpha + sb.alpha - 1.0).abs() < 1e-9, "t={t}: {} + {}", sa.alpha, sb.alpha);
+        }
+        let (sa, sb) = edit_state(&fade_edit(1.0, "wipe"), &a, &b, 4.2, 30.0).unwrap();
+        assert_eq!(sa.alpha, 1.0);
+        assert_eq!(sb.alpha, 1.0);
+        assert_eq!(sa.wipe.unwrap().keep, Keep::Far);
+        // 反対の辺のフェードは今までどおり
+        let mut a2 = a.clone();
+        a2.fade_in = 1.0;
+        assert_eq!(state_with(&a2, 0.5, true, false).alpha, 0.5);
+        assert_eq!(state_with(&a2, 3.9, true, false).alpha, 1.0);
+        assert!((state_with(&a2, 3.9, true, true).alpha - 0.1 / 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn revert_cross_track_reverts_to_the_clip_wherever_it_lives() {
+        let (a, b) = ab();
+        let t1 = Track { clips: vec![a.clone()], transitions: vec![fade_edit(0.4, "slide")], ..Default::default() };
+        let t2 = Track { clips: vec![b.clone()], ..Default::default() };
+        let mut tracks = vec![t1, t2];
+        revert_cross_track(&mut tracks);
+        assert!(tracks[0].transitions.is_empty());
+        assert_eq!(tracks[1].clips[0].trans_in, Trans { kind: "slide".into(), dur: 0.4, dir: "left".into() });
+        assert_eq!(tracks[0].clips[0].trans_out, Trans { kind: "slide".into(), dur: 0.4, dir: "right".into() });
+        // どこにも無ければただ消す
+        let z = MediaClip { id: "z".into(), ..Default::default() };
+        let mut gone = vec![Track { clips: vec![z], transitions: vec![fade_edit(0.4, "fade")], ..Default::default() }];
+        revert_cross_track(&mut gone);
+        assert!(gone[0].transitions.is_empty() && gone[0].clips[0].trans_in.is_none() && gone[0].clips[0].trans_out.is_none());
+        // 同じトラックに両方あれば触らない
+        let mut same = vec![Track { clips: vec![a, b], transitions: vec![fade_edit(0.4, "fade")], ..Default::default() }];
+        revert_cross_track(&mut same);
+        assert_eq!(same[0].transitions.len(), 1);
     }
 
     #[test]

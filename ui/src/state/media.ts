@@ -56,7 +56,7 @@ export function addEditTransition(loc: { track: string; nest?: string }, clipId:
   // 先に写しで試す（失敗のときに元に戻すの履歴を積まない）
   const probe = addTransition(structuredClone(cur), clipId, kind, dur, fps);
   if (!probe.ok) {
-    toast(probe.error, "error");
+    toast(`切り替えを付けられませんでした: ${probe.error}`, "error");
     return null;
   }
   const apply = (tr: Track | undefined) => {

@@ -1,9 +1,9 @@
 // 素材クリップのトランジション（ui/src/trans.ts）の確かめ。絵の計算は Rust 側（cargo test の trans::tests）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TRANS_DEFAULT_DUR, addTransition, edgeHasTransition, normalizeTransitions, prevClip, setTrans, transDur, transitionSpan } from "../src/logic/trans.ts";
+import { TRANS_DEFAULT_DUR, addTransition, edgeHasTransition, normalizeTransitions, normalizeDocTransitions, prevClip, repointOnSplit, setTrans, transDur, transitionSpan } from "../src/logic/trans.ts";
 import type { EditTrans } from "../src/gen/EditTrans.ts";
-import type { MediaClip, Track } from "../src/types.ts";
+import type { MediaClip, ProjectDoc, Track } from "../src/types.ts";
 
 const C = (id: string, start: number, dur: number, src = `${id}.png`): MediaClip => ({
   id, name: id, src, start, dur, src_in: 0, loop: false, x: 300, y: 540, scale: 1, opacity: 1,
@@ -117,4 +117,30 @@ test("edgeHasTransition: 始まり・終わりの辺", () => {
   const tr = T([C("a", 0, 4), C("b", 4, 3)], [E("fade")]);
   assert.deepEqual(edgeHasTransition(tr, "a"), { start: false, end: true });
   assert.deepEqual(edgeHasTransition(tr, "b"), { start: true, end: false });
+});
+
+test("repointOnSplit: A を分割したら切り替えの A は右半分へ・B のものは左半分のまま", () => {
+  const tr = T([C("x", 0, 4), C("b", 4, 3), C("p", -3, 3)], [
+    { a: "x", b: "b", kind: "fade", dur: 0.4, dir: "", align: "center" },
+    { a: "p", b: "x", kind: "wipe", dur: 0.4, dir: "left", align: "center" },
+  ]);
+  repointOnSplit(tr, "x", "r");
+  assert.deepEqual(tr.transitions!.map((e) => [e.a, e.b]), [["r", "b"], ["p", "x"]]);
+});
+
+test("normalizeDocTransitions: A・B が別のトラックへ動いたら、あるクリップに片側ずつ戻す（切り替えは外す）", () => {
+  const a = C("a", 0, 4), b = C("b", 4, 3);
+  const t1 = T([a], [E("slide", 0.4, "center", "up")]);
+  const t2: Track = { ...T([b]), id: "t2" };
+  t1.clips = [a];
+  t1.transitions = [E("slide", 0.4, "center", "up")];
+  const doc = { tracks: [t1, t2], nests: {} } as unknown as ProjectDoc;
+  normalizeDocTransitions(doc, 30);
+  assert.equal(t1.transitions, undefined);
+  assert.deepEqual(b.trans_in, { kind: "slide", dur: 0.4, dir: "up" });
+  assert.deepEqual(a.trans_out, { kind: "slide", dur: 0.4, dir: "down" });
+  // 両方どこにも無ければ、ただ消す
+  const t3 = T([C("z", 0, 1)], [E("fade")]);
+  normalizeDocTransitions({ tracks: [t3], nests: {} } as unknown as ProjectDoc, 30);
+  assert.equal(t3.transitions, undefined);
 });

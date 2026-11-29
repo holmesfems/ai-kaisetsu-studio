@@ -442,8 +442,13 @@ fn find<'a>(doc: &'a mut ProjectDoc, id: &str) -> Option<(&'a mut Vec<MediaClip>
 
 /// 全トラック（本体とネスト）の編集点の切り替えを整える（動かした・消したあとに呼ぶ。render::trans::normalize_transitions）
 pub fn normalize_all(doc: &mut ProjectDoc, fps: f64) {
+    use crate::render::trans::{normalize_transitions, revert_cross_track};
+    revert_cross_track(&mut doc.tracks);
+    for n in doc.nests.values_mut() {
+        revert_cross_track(&mut n.tracks);
+    }
     for t in doc.tracks.iter_mut().chain(doc.nests.values_mut().flat_map(|n| n.tracks.iter_mut())) {
-        crate::render::trans::normalize_transitions(t, fps);
+        normalize_transitions(t, fps);
     }
 }
 
@@ -543,12 +548,13 @@ pub fn update(core: &Core, id: &str, patch: &Value) -> Result<Value> {
     check_keys(patch, &["trans_from_prev"])?;
     let (clips, i) = find(&mut doc, id).ok_or_else(|| not_found(format!("素材のクリップ {id} が無い（media_list で確かめて）")))?;
     apply_patch(&mut clips[i], patch)?;
-    let out = clip_json(&clips[i]);
     // 位置の patch のあとに切り替えを付ける（同じ呼び出しで動かして付けられるように）
     if let Some(v) = patch.get("trans_from_prev") {
         apply_from_prev(&mut doc, id, v, core.fps())?;
     }
     normalize_all(&mut doc, core.fps());
+    // 返すのは整えた後のクリップ（離れて片側の入り・抜けに戻ったぶんも入る）
+    let out = find(&mut doc, id).map(|(clips, i)| clip_json(&clips[i])).unwrap_or(Value::Null);
     core.set_doc_and_notify(doc)?;
     Ok(json!({"ok": true, "clip": out}))
 }
