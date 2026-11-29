@@ -7,7 +7,7 @@
 //! 走査線（media.rs の `scan_line`）だけは見た目を似せただけで、縛っていない。
 
 use super::ease::{clamp01, ease_back, ease_in_out, ease_out, lerp};
-use crate::project::{MediaClip, Trans};
+use crate::project::{EditTrans, MediaClip, Track, Trans};
 use serde::Serialize;
 
 /// 長さが 0 以下のときの既定（秒）
@@ -33,6 +33,25 @@ impl Dir {
         }
     }
 
+    /// 逆の向き
+    pub fn opposite(self) -> Dir {
+        match self {
+            Dir::Left => Dir::Right,
+            Dir::Right => Dir::Left,
+            Dir::Up => Dir::Down,
+            Dir::Down => Dir::Up,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Dir::Left => "left",
+            Dir::Right => "right",
+            Dir::Up => "up",
+            Dir::Down => "down",
+        }
+    }
+
     /// その辺の向きの単位ベクトル（画面の座標。下が +y）
     fn vec(self) -> (f64, f64) {
         match self {
@@ -42,6 +61,28 @@ impl Dir {
             Dir::Down => (0.0, 1.0),
         }
     }
+}
+
+/// ワイプで残す側（走査線の手前か先か）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// 走り出す辺 dir から境目までを残す（入ってくる側。走査線もこちらで引く）
+    Near,
+    /// 境目から先を残す（編集点の切り替えで抜ける側）
+    Far,
+}
+
+/// ワイプの状態。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wipe {
+    /// 境目の進み 0〜1（緩急込み）
+    pub k: f64,
+    /// 走査線が走り出す辺
+    pub dir: Dir,
+    pub keep: Keep,
+    /// 境目を出す箱 [x0, y0, x1, y1]（フレームの画素）。None ならクリップ自身の箱。
+    /// 編集点の切り替えでは A と B を合わせた箱（合成が入れる）
+    pub frame: Option<[f64; 4]>,
 }
 
 /// ある時刻のクリップの見え方。
@@ -54,8 +95,8 @@ pub struct TransState {
     pub dy: f64,
     /// 倍率に掛ける値
     pub scale: f64,
-    /// ワイプ: (見えている割合 0〜1, 走査線が走り出す辺)
-    pub wipe: Option<(f64, Dir)>,
+    /// ワイプ（入り・抜けではクリップ自身の箱の中。編集点の切り替えでは A・B の箱を合わせた中）
+    pub wipe: Option<Wipe>,
     /// グリッチの強さ（0 = 無し）
     pub glitch: f64,
 }
@@ -124,8 +165,8 @@ fn apply(st: &mut TransState, tr: &Trans, k: f64) {
     if let Some(e) = c.wipe {
         // 入りと抜けが重なる（短いクリップ）ときは、見えている方が狭い方
         match st.wipe {
-            Some((w, _)) if w <= e => {}
-            _ => st.wipe = Some((e, dir)),
+            Some(w) if w.k <= e => {}
+            _ => st.wipe = Some(Wipe { k: e, dir, keep: Keep::Near, frame: None }),
         }
     }
     st.glitch = st.glitch.max(c.glitch);
@@ -133,6 +174,11 @@ fn apply(st: &mut TransState, tr: &Trans, k: f64) {
 
 /// 時刻 t のクリップ c の見え方（クリップの外の時刻でも、端の値を返す）。
 pub fn state(c: &MediaClip, t: f64) -> TransState {
+    state_with(c, t, true, true)
+}
+
+/// `state` の、入り・抜けのトランジションを使うか選べる版（編集点の切り替えがある辺は使わない）。
+pub fn state_with(c: &MediaClip, t: f64, use_in: bool, use_out: bool) -> TransState {
     let mut st = TransState { alpha: c.opacity, dx: 0.0, dy: 0.0, scale: 1.0, wipe: None, glitch: 0.0 };
     // 今までのフェード（直線）
     if c.fade_in > 0.0 {
@@ -141,15 +187,144 @@ pub fn state(c: &MediaClip, t: f64) -> TransState {
     if c.fade_out > 0.0 {
         st.alpha *= ((c.start + c.dur - t) / c.fade_out).clamp(0.0, 1.0);
     }
-    let di = trans_dur(&c.trans_in, c.dur);
+    let di = if use_in { trans_dur(&c.trans_in, c.dur) } else { 0.0 };
     if di > 0.0 {
         apply(&mut st, &c.trans_in, (t - c.start) / di);
     }
-    let dout = trans_dur(&c.trans_out, c.dur);
+    let dout = if use_out { trans_dur(&c.trans_out, c.dur) } else { 0.0 };
     if dout > 0.0 {
         apply(&mut st, &c.trans_out, (c.start + c.dur - t) / dout);
     }
     st
+}
+
+/// 編集点の切り替えの種類が有効か（空・none は無し）
+pub fn edit_has_kind(et: &EditTrans) -> bool {
+    !(et.kind.is_empty() || et.kind == "none")
+}
+
+/// A の終わりと B の始まりが接しているか（1 コマ以内）
+pub fn adjacent(a: &MediaClip, b: &MediaClip, fps: f64) -> bool {
+    let tol = if fps > 0.0 { 1.0 / fps } else { 1.0 / 30.0 };
+    (a.start + a.dur - b.start).abs() <= tol + 1e-9
+}
+
+/// 切り替えの長さ（秒）。0 以下は既定。配置ごとに、どちらのクリップからもはみ出さない長さに丸める
+/// （center は d/2 ≤ min(A.dur, B.dur)、start は d ≤ B.dur、end は d ≤ A.dur）。画面の `transitionSpan` と見本で縛っている
+pub fn edit_dur(et: &EditTrans, a_dur: f64, b_dur: f64) -> f64 {
+    let d = if et.dur > 0.0 { et.dur } else { DEFAULT_DUR };
+    let (a_dur, b_dur) = (a_dur.max(0.0), b_dur.max(0.0));
+    match et.align.as_str() {
+        "start" => d.min(b_dur),
+        "end" => d.min(a_dur),
+        _ => d.min(2.0 * a_dur.min(b_dur)),
+    }
+}
+
+/// 切り替えが掛かる区間 [t0, t1]（編集点 cut = B の始まり）。画面の `transitionSpan` と見本で縛っている
+pub fn transition_span(et: &EditTrans, a: &MediaClip, b: &MediaClip) -> [f64; 2] {
+    let cut = b.start;
+    let d = edit_dur(et, a.dur, b.dur);
+    match et.align.as_str() {
+        "start" => [cut, cut + d],
+        "end" => [cut - d, cut],
+        _ => [cut - d / 2.0, cut + d / 2.0],
+    }
+}
+
+/// 編集点の切り替えの時刻 t の見え方 (A, B)。区間の外（t0 未満・t1 以上）なら None。
+/// A の抜け・B の入りは使わない前提で、それ以外（opacity・fade_in/out など）はクリップごとに今までどおり掛ける。
+#[allow(dead_code)] // 合成は edit_state_with を使う。画面・MCP・テストの入口として残す
+pub fn edit_state(et: &EditTrans, a: &MediaClip, b: &MediaClip, t: f64, _fps: f64) -> Option<(TransState, TransState)> {
+    edit_state_with(et, a, b, t, true, true)
+}
+
+/// `edit_state` の、A の入り・B の抜け（それぞれ別の編集点の切り替えがあれば使わない）を選べる版
+pub fn edit_state_with(et: &EditTrans, a: &MediaClip, b: &MediaClip, t: f64, a_use_in: bool, b_use_out: bool)
+                       -> Option<(TransState, TransState)> {
+    if !edit_has_kind(et) {
+        return None;
+    }
+    let [t0, t1] = transition_span(et, a, b);
+    if t1 <= t0 || t < t0 || t >= t1 {
+        return None;
+    }
+    let k = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+    let mut sa = state_with(a, t, a_use_in, false);
+    let mut sb = state_with(b, t, false, b_use_out);
+    let dir = Dir::parse(&et.dir);
+    let b_tr = Trans { kind: et.kind.clone(), dur: 0.0, dir: et.dir.clone() };
+    match et.kind.as_str() {
+        "fade" => {
+            // クロスフェード（A + B = 1）
+            let e = ease_out(k);
+            sb.alpha *= e;
+            sa.alpha *= 1.0 - e;
+        }
+        "wipe" => {
+            // 境目は 1 本。B は走り出す辺から境目まで、A は境目から先
+            let e = ease_in_out(k);
+            sb.wipe = Some(Wipe { k: e, dir, keep: Keep::Near, frame: None });
+            sa.wipe = Some(Wipe { k: e, dir, keep: Keep::Far, frame: None });
+        }
+        _ => {
+            // slide / pop / slam / glitch: B に入り、A に逆向きの抜け
+            let a_tr = Trans { kind: et.kind.clone(), dur: 0.0, dir: dir.opposite().name().into() };
+            apply(&mut sb, &b_tr, k);
+            apply(&mut sa, &a_tr, 1.0 - k);
+        }
+    }
+    Some((sa, sb))
+}
+
+/// 長さのミリ秒への丸め
+fn r3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// 向きを使う種類か
+fn has_dir(kind: &str) -> bool {
+    kind == "slide" || kind == "wipe"
+}
+
+/// トラックの切り替えを整える（編集のたびに呼ぶ。画面の `normalizeTransitions` と見本で縛っている）。
+/// - A か B が無い → 切り替えを消す
+/// - A と B が接していない → 切り替えを消し、A の抜けと B の入りに同じ種類・長さを付ける
+///   （向きのある種類は B の入りに dir、A の抜けにその逆）
+/// - 同じ (a, b) が 2 つ → 後のものを残す
+pub fn normalize_transitions(track: &mut Track, fps: f64) {
+    if track.transitions.is_empty() {
+        return;
+    }
+    let all = std::mem::take(&mut track.transitions);
+    let mut kept: Vec<EditTrans> = vec![];
+    for (i, et) in all.iter().enumerate() {
+        if all[i + 1..].iter().any(|o| o.a == et.a && o.b == et.b) {
+            continue;
+        }
+        let ai = track.clips.iter().position(|c| c.id == et.a);
+        let bi = track.clips.iter().position(|c| c.id == et.b);
+        let (Some(ai), Some(bi)) = (ai, bi) else { continue };
+        if ai == bi {
+            continue;
+        }
+        if adjacent(&track.clips[ai], &track.clips[bi], fps) {
+            kept.push(et.clone());
+            continue;
+        }
+        // 離れた: 片側ずつの入り・抜けに戻す
+        if edit_has_kind(et) {
+            let dur = r3(et.dur.max(0.0));
+            let (dir_in, dir_out) = if has_dir(&et.kind) {
+                (et.dir.clone(), Dir::parse(&et.dir).opposite().name().to_string())
+            } else {
+                (String::new(), String::new())
+            };
+            track.clips[bi].trans_in = Trans { kind: et.kind.clone(), dur, dir: dir_in };
+            track.clips[ai].trans_out = Trans { kind: et.kind.clone(), dur, dir: dir_out };
+        }
+    }
+    track.transitions = kept;
 }
 
 /// グリッチの乱数の種（クリップとコマで決まる。同じコマなら毎回同じ絵）
@@ -271,8 +446,8 @@ mod tests {
     #[test]
     fn wipe_and_glitch() {
         let c = clip("wipe", "glitch");
-        let (k, d) = state(&c, 10.25).wipe.unwrap();
-        assert!((k - 0.5).abs() < 1e-9 && d == Dir::Left);
+        let w = state(&c, 10.25).wipe.unwrap();
+        assert!((w.k - 0.5).abs() < 1e-9 && w.dir == Dir::Left && w.keep == Keep::Near && w.frame.is_none());
         assert!(state(&c, 11.0).wipe.is_none());
         assert!(state(&c, 13.95).glitch > 0.5);
         assert_eq!(state(&c, 12.0).glitch, 0.0);
@@ -354,5 +529,187 @@ mod tests {
         assert_eq!(b64.decode(cases[3]["out"].as_str().unwrap()).unwrap(), base, "amt 0.02 は変化なし");
         assert_ne!(b64.decode(cases[0]["out"].as_str().unwrap()).unwrap(), base);
         check_fixture("glitch.json", &serde_json::json!({"w": w, "h": h, "ch": ch, "seeds": seeds, "cases": cases}));
+    }
+
+    // ---- 編集点の切り替え ----
+
+    fn et(kind: &str, dur: f64, dir: &str, align: &str) -> EditTrans {
+        EditTrans { a: "a".into(), b: "b".into(), kind: kind.into(), dur, dir: dir.into(), align: align.into() }
+    }
+
+    fn pair() -> (MediaClip, MediaClip) {
+        let a = MediaClip { id: "a".into(), src: "a.png".into(), start: 0.0, dur: 5.0, ..Default::default() };
+        let b = MediaClip { id: "b".into(), src: "b.png".into(), start: 5.0, dur: 5.0, ..Default::default() };
+        (a, b)
+    }
+
+    #[test]
+    fn edit_span_by_align() {
+        let (a, b) = pair();
+        assert_eq!(transition_span(&et("fade", 1.0, "", "center"), &a, &b), [4.5, 5.5]);
+        assert_eq!(transition_span(&et("fade", 1.0, "", ""), &a, &b), [4.5, 5.5]);
+        assert_eq!(transition_span(&et("fade", 1.0, "", "start"), &a, &b), [5.0, 6.0]);
+        assert_eq!(transition_span(&et("fade", 1.0, "", "end"), &a, &b), [4.0, 5.0]);
+        // 長さ 0 は既定
+        let s = transition_span(&et("fade", 0.0, "", "start"), &a, &b);
+        assert!((s[1] - s[0] - DEFAULT_DUR).abs() < 1e-9);
+    }
+
+    #[test]
+    fn edit_span_never_longer_than_clips() {
+        let (mut a, mut b) = pair();
+        a.dur = 0.4;
+        // center は d/2 <= min(A.dur, B.dur)
+        assert!((edit_dur(&et("fade", 3.0, "", "center"), a.dur, b.dur) - 0.8).abs() < 1e-9);
+        // start は B、end は A の長さまで
+        assert_eq!(edit_dur(&et("fade", 3.0, "", "start"), a.dur, b.dur), 3.0);
+        assert_eq!(edit_dur(&et("fade", 3.0, "", "end"), a.dur, b.dur), 0.4);
+        b.dur = 0.3;
+        assert_eq!(edit_dur(&et("fade", 3.0, "", "start"), a.dur, b.dur), 0.3);
+        assert!((edit_dur(&et("fade", 3.0, "", "center"), a.dur, b.dur) - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn edit_state_none_outside_span() {
+        let (a, b) = pair();
+        let e = et("fade", 1.0, "", "center");
+        assert!(edit_state(&e, &a, &b, 4.49, 30.0).is_none());
+        assert!(edit_state(&e, &a, &b, 4.5, 30.0).is_some());
+        assert!(edit_state(&e, &a, &b, 5.49, 30.0).is_some());
+        assert!(edit_state(&e, &a, &b, 5.5, 30.0).is_none());
+        // 種類が無ければ None
+        assert!(edit_state(&et("", 1.0, "", "center"), &a, &b, 5.0, 30.0).is_none());
+        // start / end の区間
+        let s = et("fade", 1.0, "", "start");
+        assert!(edit_state(&s, &a, &b, 4.99, 30.0).is_none() && edit_state(&s, &a, &b, 5.0, 30.0).is_some());
+        let n = et("fade", 1.0, "", "end");
+        assert!(edit_state(&n, &a, &b, 4.0, 30.0).is_some() && edit_state(&n, &a, &b, 5.0, 30.0).is_none());
+    }
+
+    #[test]
+    fn edit_fade_is_crossfade_that_sums_to_one() {
+        let (a, b) = pair();
+        let e = et("fade", 1.0, "", "center");
+        for i in 0..20 {
+            let t = 4.5 + i as f64 * 0.05;
+            let (sa, sb) = edit_state(&e, &a, &b, t, 30.0).unwrap();
+            assert!((sa.alpha + sb.alpha - 1.0).abs() < 1e-9, "t={t}");
+        }
+        // 始まりは A だけ、終わりぎわは B だけ
+        let (sa, sb) = edit_state(&e, &a, &b, 4.5, 30.0).unwrap();
+        assert_eq!((sa.alpha, sb.alpha), (1.0, 0.0));
+        let (sa, sb) = edit_state(&e, &a, &b, 5.499, 30.0).unwrap();
+        assert!(sa.alpha < 0.01 && sb.alpha > 0.99);
+    }
+
+    #[test]
+    fn edit_fade_uses_clip_opacity_and_ignores_own_out_in() {
+        let (mut a, mut b) = pair();
+        a.opacity = 0.5;
+        a.trans_out = Trans { kind: "slam".into(), dur: 1.0, dir: String::new() };
+        b.trans_in = Trans { kind: "pop".into(), dur: 1.0, dir: String::new() };
+        let (sa, sb) = edit_state(&et("fade", 1.0, "", "center"), &a, &b, 5.0, 30.0).unwrap();
+        // slam / pop の倍率は掛からない。opacity は掛かる
+        assert_eq!((sa.scale, sb.scale), (1.0, 1.0));
+        assert!((sa.alpha - 0.5 * (1.0 - ease_out(0.5))).abs() < 1e-9);
+    }
+
+    #[test]
+    fn edit_wipe_shares_one_boundary() {
+        let (a, b) = pair();
+        let e = et("wipe", 1.0, "left", "center");
+        let (sa, sb) = edit_state(&e, &a, &b, 4.5, 30.0).unwrap();
+        // k=0: B は何も見えず（Near で 0）、A は全部（Far で 0）
+        assert_eq!((sa.wipe.unwrap().k, sb.wipe.unwrap().k), (0.0, 0.0));
+        let (sa, sb) = edit_state(&e, &a, &b, 5.0, 30.0).unwrap();
+        let (wa, wb) = (sa.wipe.unwrap(), sb.wipe.unwrap());
+        // A と B は同じ境目（k・向き）で、B は手前・A は先を残す
+        assert!((wa.k - 0.5).abs() < 1e-9 && wa.k == wb.k && wa.dir == wb.dir && wa.dir == Dir::Left);
+        assert_eq!((wb.keep, wa.keep), (Keep::Near, Keep::Far));
+        // 不透明度は変えない
+        assert_eq!((sa.alpha, sb.alpha), (1.0, 1.0));
+        // 向き
+        let (_, sb) = edit_state(&et("wipe", 1.0, "down", "center"), &a, &b, 5.0, 30.0).unwrap();
+        assert_eq!(sb.wipe.unwrap().dir, Dir::Down);
+    }
+
+    #[test]
+    fn edit_slide_a_leaves_opposite_side() {
+        let (a, b) = pair();
+        let (sa, sb) = edit_state(&et("slide", 1.0, "left", "center"), &a, &b, 4.6, 30.0).unwrap();
+        // B は左から来る、A は右へ去る（今の linkSwitch と同じ向き）
+        assert!(sb.dx < -100.0 && sb.alpha < 0.5);
+        assert!(sa.dx > 0.0 && sa.alpha > 0.5);
+        let (sa, sb) = edit_state(&et("slide", 1.0, "up", "center"), &a, &b, 4.6, 30.0).unwrap();
+        assert!(sb.dy < -100.0 && sa.dy > 0.0);
+    }
+
+    #[test]
+    fn edit_pop_slam_glitch_apply_both_sides() {
+        let (a, b) = pair();
+        let (sa, sb) = edit_state(&et("slam", 1.0, "", "center"), &a, &b, 4.52, 30.0).unwrap();
+        assert!(sb.scale > 1.5 && (sa.scale - 1.0).abs() < 0.01);
+        let (sa, sb) = edit_state(&et("slam", 1.0, "", "center"), &a, &b, 5.48, 30.0).unwrap();
+        assert!(sa.scale > 1.5 && (sb.scale - 1.0).abs() < 0.01);
+        let (sa, sb) = edit_state(&et("glitch", 1.0, "", "center"), &a, &b, 4.52, 30.0).unwrap();
+        assert!(sb.glitch > 0.5 && sa.glitch < 0.01);
+        let (sa, _) = edit_state(&et("glitch", 1.0, "", "center"), &a, &b, 5.48, 30.0).unwrap();
+        assert!(sa.glitch > 0.5);
+    }
+
+    fn nclip(id: &str, start: f64, dur: f64) -> MediaClip {
+        MediaClip { id: id.into(), src: "x.png".into(), start, dur, ..Default::default() }
+    }
+
+    fn ntrack(clips: Vec<MediaClip>, transitions: Vec<EditTrans>) -> Track {
+        Track { clips, transitions, ..Default::default() }
+    }
+
+    #[test]
+    fn normalize_keeps_adjacent_and_drops_missing() {
+        let mut t = ntrack(vec![nclip("a", 0.0, 5.0), nclip("b", 5.0, 5.0)], vec![et("fade", 0.5, "", "center")]);
+        normalize_transitions(&mut t, 30.0);
+        assert_eq!(t.transitions.len(), 1);
+        assert!(t.clips[0].trans_out.is_none() && t.clips[1].trans_in.is_none());
+        // 1 コマまでのずれは接している
+        t.clips[1].start = 5.0 + 1.0 / 30.0;
+        normalize_transitions(&mut t, 30.0);
+        assert_eq!(t.transitions.len(), 1);
+        // B が消えた → 切り替えだけ消える
+        t.clips.pop();
+        normalize_transitions(&mut t, 30.0);
+        assert!(t.transitions.is_empty());
+        assert!(t.clips[0].trans_out.is_none());
+    }
+
+    #[test]
+    fn normalize_apart_restores_one_side_each() {
+        let mut t = ntrack(vec![nclip("a", 0.0, 5.0), nclip("b", 8.0, 5.0)], vec![et("wipe", 0.6, "right", "center")]);
+        normalize_transitions(&mut t, 30.0);
+        assert!(t.transitions.is_empty());
+        assert_eq!(t.clips[1].trans_in, Trans { kind: "wipe".into(), dur: 0.6, dir: "right".into() });
+        // A の抜けは逆向き
+        assert_eq!(t.clips[0].trans_out, Trans { kind: "wipe".into(), dur: 0.6, dir: "left".into() });
+        // 向きの無い種類は dir を付けない
+        let mut t = ntrack(vec![nclip("a", 0.0, 5.0), nclip("b", 8.0, 5.0)], vec![et("fade", 0.5, "left", "center")]);
+        normalize_transitions(&mut t, 30.0);
+        assert_eq!(t.clips[1].trans_in.dir, "");
+        assert_eq!(t.clips[0].trans_out, Trans { kind: "fade".into(), dur: 0.5, dir: String::new() });
+        // 向きが空の slide は left 扱い（A の抜けは right）
+        let mut t = ntrack(vec![nclip("a", 0.0, 5.0), nclip("b", 8.0, 5.0)], vec![et("slide", 0.5, "", "start")]);
+        normalize_transitions(&mut t, 30.0);
+        assert_eq!(t.clips[1].trans_in.dir, "");
+        assert_eq!(t.clips[0].trans_out.dir, "right");
+    }
+
+    #[test]
+    fn normalize_duplicate_keeps_later() {
+        let mut t = ntrack(
+            vec![nclip("a", 0.0, 5.0), nclip("b", 5.0, 5.0)],
+            vec![et("fade", 0.5, "", "center"), et("wipe", 0.3, "left", "start")],
+        );
+        normalize_transitions(&mut t, 30.0);
+        assert_eq!(t.transitions.len(), 1);
+        assert_eq!(t.transitions[0].kind, "wipe");
     }
 }

@@ -4,11 +4,11 @@
 
 use crate::core::{clean_overrides, merge_override, window_box};
 use crate::mediaops::{fit_scale, free, insert_track, new_nest_track, new_track};
-use crate::project::{MediaClip, Nest, Track, Trans};
+use crate::project::{EditTrans, MediaClip, Nest, Track, Trans};
 use crate::render::cache::group_span;
 use crate::render::engine::Group;
 use crate::render::media::{AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS};
-use crate::render::trans::{trans_dur, DEFAULT_DUR};
+use crate::render::trans::{normalize_transitions, transition_span, trans_dur, DEFAULT_DUR};
 use serde_json::{json, Value};
 
 fn fixture(name: &str) -> std::path::PathBuf {
@@ -143,6 +143,133 @@ fn trans_dur_cases() -> Value {
         })
         .collect();
     json!({"default_dur": DEFAULT_DUR, "cases": cases})
+}
+
+fn et(a: &str, b: &str, kind: &str, dur: f64, dir: &str, align: &str) -> EditTrans {
+    EditTrans { a: a.into(), b: b.into(), kind: kind.into(), dur, dir: dir.into(), align: align.into() }
+}
+
+/// 編集点の切り替えの区間（配置ごと・長さの丸め）。画面の transitionSpan と縛る
+fn transition_span_cases() -> Value {
+    // (切り替え, A (start, dur), B (start, dur))
+    let cases: Vec<(EditTrans, (f64, f64), (f64, f64))> = vec![
+        (et("a", "b", "fade", 0.5, "", "center"), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "fade", 0.5, "", ""), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "fade", 0.5, "", "start"), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "fade", 0.5, "", "end"), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "wipe", 0.0, "left", "center"), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "wipe", -1.0, "left", "start"), (0.0, 5.0), (5.0, 5.0)),
+        (et("a", "b", "slide", 2.0, "left", "center"), (0.0, 0.4), (0.4, 5.0)),
+        (et("a", "b", "slide", 2.0, "left", "center"), (0.0, 5.0), (5.0, 0.6)),
+        (et("a", "b", "slide", 2.0, "left", "start"), (0.0, 5.0), (5.0, 0.6)),
+        (et("a", "b", "slide", 2.0, "left", "start"), (0.0, 0.3), (0.3, 5.0)),
+        (et("a", "b", "slide", 2.0, "left", "end"), (0.0, 0.3), (0.3, 5.0)),
+        (et("a", "b", "slide", 2.0, "left", "end"), (0.0, 5.0), (5.0, 0.3)),
+        (et("a", "b", "glitch", 0.35, "", "center"), (1.25, 3.5), (4.75, 2.0)),
+    ];
+    Value::Array(
+        cases
+            .into_iter()
+            .map(|(e, a, b)| {
+                let ca = MediaClip { id: "a".into(), start: a.0, dur: a.1, ..Default::default() };
+                let cb = MediaClip { id: "b".into(), start: b.0, dur: b.1, ..Default::default() };
+                let span = transition_span(&e, &ca, &cb);
+                json!({"et": e, "a": {"start": a.0, "dur": a.1}, "b": {"start": b.0, "dur": b.1}, "span": span})
+            })
+            .collect(),
+    )
+}
+
+/// 切り替えを整える。画面の normalizeTransitions と縛る。clips は {id, start, dur, trans_in, trans_out}（無しは null）
+fn edit_trans_normalize_cases() -> Value {
+    let tr = |kind: &str, dur: f64, dir: &str| Trans { kind: kind.into(), dur, dir: dir.into() };
+    // (クリップ (id, start, dur, 入り, 抜け), 切り替え)
+    type C = (&'static str, f64, f64, Option<Trans>, Option<Trans>);
+    let c = |id: &'static str, start: f64, dur: f64| -> C { (id, start, dur, None, None) };
+    let cases: Vec<(Vec<C>, Vec<EditTrans>)> = vec![
+        // 接している → そのまま
+        (vec![c("a", 0.0, 5.0), c("b", 5.0, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        // 1 コマ（1/30）までのずれは接している
+        (vec![c("a", 0.0, 5.0), c("b", 5.0 + 1.0 / 30.0, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        (vec![c("a", 0.0, 5.0), c("b", 5.0 - 1.0 / 30.0, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        // 1 コマより離れた → 片側に戻る
+        (vec![c("a", 0.0, 5.0), c("b", 5.05, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        // 重なりすぎ
+        (vec![c("a", 0.0, 5.0), c("b", 4.9, 5.0)], vec![et("a", "b", "pop", 0.4, "", "end")]),
+        // 向きのある種類: B の入りに dir、A の抜けにその逆
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "wipe", 0.6, "right", "center")]),
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "slide", 0.6, "up", "start")]),
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "slide", 0.6, "", "start")]),
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "wipe", 0.6, "down", "")]),
+        // 向きの無い種類は dir を持ち越さない
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "glitch", 0.6, "left", "center")]),
+        // 長さ 0（既定）はそのまま 0、ミリ秒に丸める
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "fade", 0.0, "", "center")]),
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "fade", 0.12345, "", "center")]),
+        // 離れたとき、もとの入り・抜けは上書き
+        (
+            vec![("a", 0.0, 5.0, None, Some(tr("slam", 1.0, ""))), ("b", 8.0, 5.0, Some(tr("pop", 1.0, "")), None)],
+            vec![et("a", "b", "fade", 0.5, "", "center")],
+        ),
+        // 消えたクリップ → 切り替えだけ消える（入り・抜けは触らない）
+        (vec![c("b", 5.0, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        (vec![c("a", 0.0, 5.0)], vec![et("a", "b", "fade", 0.5, "", "center")]),
+        // 同じ (a, b) が 2 つ → 後のものを残す
+        (
+            vec![c("a", 0.0, 5.0), c("b", 5.0, 5.0)],
+            vec![et("a", "b", "fade", 0.5, "", "center"), et("a", "b", "wipe", 0.3, "left", "start")],
+        ),
+        // 重複していて、しかも離れている → 後のものが片側に戻る
+        (
+            vec![c("a", 0.0, 5.0), c("b", 9.0, 5.0)],
+            vec![et("a", "b", "fade", 0.5, "", "center"), et("a", "b", "slide", 0.3, "left", "start")],
+        ),
+        // 別々の編集点（A→B→C）。片方だけ離れる
+        (
+            vec![c("a", 0.0, 5.0), c("b", 5.0, 5.0), c("c", 12.0, 3.0)],
+            vec![et("a", "b", "fade", 0.5, "", "center"), et("b", "c", "wipe", 0.5, "left", "center")],
+        ),
+        // 種類が空の切り替えは、離れたときは何も付けずに消える
+        (vec![c("a", 0.0, 5.0), c("b", 8.0, 5.0)], vec![et("a", "b", "", 0.5, "", "center")]),
+        // 切り替えなし
+        (vec![c("a", 0.0, 5.0), c("b", 5.0, 5.0)], vec![]),
+    ];
+    let clips_json = |t: &Track| -> Value {
+        Value::Array(
+            t.clips
+                .iter()
+                .map(|c| {
+                    let tj = |x: &Trans| if x.is_none() { Value::Null } else { serde_json::to_value(x).unwrap() };
+                    json!({"id": c.id, "start": c.start, "dur": c.dur, "trans_in": tj(&c.trans_in), "trans_out": tj(&c.trans_out)})
+                })
+                .collect(),
+        )
+    };
+    let fps = 30.0;
+    let cases: Vec<Value> = cases
+        .into_iter()
+        .map(|(clips, transitions)| {
+            let mut t = Track {
+                clips: clips
+                    .iter()
+                    .map(|(id, start, dur, ti, to)| MediaClip {
+                        id: (*id).into(),
+                        start: *start,
+                        dur: *dur,
+                        trans_in: ti.clone().unwrap_or_default(),
+                        trans_out: to.clone().unwrap_or_default(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                transitions,
+                ..Default::default()
+            };
+            let input = json!({"clips": clips_json(&t), "transitions": t.transitions});
+            normalize_transitions(&mut t, fps);
+            json!({"in": input, "out": {"clips": clips_json(&t), "transitions": t.transitions}})
+        })
+        .collect();
+    json!({"fps": fps, "cases": cases})
 }
 
 fn clean_overrides_cases() -> Value {
@@ -282,6 +409,8 @@ fn rules_fixture() {
         "nest_default": serde_json::to_value(Nest::default()).unwrap(),
         "window_box": window_box_cases(),
         "trans_dur": trans_dur_cases(),
+        "transition_span": transition_span_cases(),
+        "edit_trans_normalize": edit_trans_normalize_cases(),
         "clean_overrides": clean_overrides_cases(),
         "tracks": tracks_cases(),
         "media_exts": media_exts(),

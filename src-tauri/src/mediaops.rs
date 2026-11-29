@@ -435,12 +435,20 @@ fn find<'a>(doc: &'a mut ProjectDoc, id: &str) -> Option<(&'a mut Vec<MediaClip>
     None
 }
 
+/// 全トラック（本体とネスト）の編集点の切り替えを整える（動かした・消したあとに呼ぶ。render::trans::normalize_transitions）
+pub fn normalize_all(doc: &mut ProjectDoc, fps: f64) {
+    for t in doc.tracks.iter_mut().chain(doc.nests.values_mut().flat_map(|n| n.tracks.iter_mut())) {
+        crate::render::trans::normalize_transitions(t, fps);
+    }
+}
+
 pub fn update(core: &Core, id: &str, patch: &Value) -> Result<Value> {
     let mut doc = core.doc().ok_or_else(crate::app::error::no_project)?;
     check_keys(patch, &[])?;
     let (clips, i) = find(&mut doc, id).ok_or_else(|| not_found(format!("素材のクリップ {id} が無い（media_list で確かめて）")))?;
     apply_patch(&mut clips[i], patch)?;
     let out = clip_json(&clips[i]);
+    normalize_all(&mut doc, core.fps());
     core.set_doc_and_notify(doc)?;
     Ok(json!({"ok": true, "clip": out}))
 }
@@ -449,6 +457,7 @@ pub fn remove(core: &Core, id: &str) -> Result<Value> {
     let mut doc = core.doc().ok_or_else(crate::app::error::no_project)?;
     let (clips, i) = find(&mut doc, id).ok_or_else(|| not_found(format!("素材のクリップ {id} が無い")))?;
     let c = clips.remove(i);
+    normalize_all(&mut doc, core.fps());
     core.set_doc_and_notify(doc)?;
     Ok(json!({"ok": true, "removed": c.name}))
 }
@@ -499,5 +508,29 @@ mod tests {
         assert!(apply_patch(&mut c, &json!({"trans_in": "spin"})).is_err());
         assert!(apply_patch(&mut c, &json!({"trans_in": {"kind": "slide", "dir": "diagonal"}})).is_err());
         assert!(apply_patch(&mut c, &json!({"trans_in": {"dur": 0.3}})).is_err());
+    }
+
+    #[test]
+    fn normalize_all_cleans_main_and_nest_tracks() {
+        use crate::project::{EditTrans, Nest};
+        let mk = |gap: f64| Track {
+            clips: vec![
+                MediaClip { id: "a".into(), start: 0.0, dur: 5.0, ..Default::default() },
+                MediaClip { id: "b".into(), start: 5.0 + gap, dur: 5.0, ..Default::default() },
+            ],
+            transitions: vec![EditTrans { a: "a".into(), b: "b".into(), kind: "fade".into(), dur: 0.5, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut doc = ProjectDoc::default();
+        doc.tracks.push(mk(0.0));
+        doc.tracks.push(mk(3.0));
+        let mut n = Nest::default();
+        n.tracks.push(mk(3.0));
+        doc.nests.insert("RecWindow@c1#1".into(), n);
+        normalize_all(&mut doc, 30.0);
+        assert_eq!(doc.tracks[0].transitions.len(), 1);
+        assert!(doc.tracks[1].transitions.is_empty() && doc.tracks[1].clips[1].trans_in.kind == "fade");
+        let nt = &doc.nests["RecWindow@c1#1"].tracks[0];
+        assert!(nt.transitions.is_empty() && nt.clips[0].trans_out.kind == "fade");
     }
 }
