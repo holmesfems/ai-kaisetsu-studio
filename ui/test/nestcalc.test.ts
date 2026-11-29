@@ -1,8 +1,7 @@
-// ネストの素材クリップの計算（ui/src/nestcalc.ts・trans.ts の linkSwitch）の確かめ
+// ネストの素材クリップの計算（ui/src/nestcalc.ts）の確かめ
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { clipSpeed, commitDrag, maxEnd, minStart, setSpeed, slipSrcIn, sourceSpan, splitSrcIn, trimSrcIn } from "../src/logic/nestcalc.ts";
-import { linkSwitch } from "../src/logic/trans.ts";
 import type { MediaClip, Nest } from "../src/types.ts";
 
 const C = (id: string, start: number, dur: number, extra: Partial<MediaClip> = {}): MediaClip => ({
@@ -58,15 +57,6 @@ test("setSpeed: 素材の同じ範囲を使うよう長さを変え、等速は 
   assert.equal(c.dur, 6);
   setSpeed(c, 100); // 10 倍まで
   assert.equal(c.speed, 10);
-});
-
-test("linkSwitch: 速度つきのクリップは src_in の変化も × 速度", () => {
-  const p = C("p", 0, 4);
-  const c = C("c", 4, 4, { src_in: 5, speed: 2 });
-  linkSwitch([p, c], "c", "fade", 0.4);
-  // 開始が 0.2 秒前へ → 素材は 0.4 秒ぶん手前から
-  assert.equal(c.start, 3.8);
-  assert.equal(c.src_in, 4.6);
 });
 
 test("sourceSpan: 素材全体の位置（速度つき・頭は負にもなる）", () => {

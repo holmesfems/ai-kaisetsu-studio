@@ -80,7 +80,7 @@ export default function App() {
   useEffect(() => {
     if (selection?.kind === "fx" || selection?.kind === "se" || selection?.kind === "guide_audio") setRightTab("insp");
     // 素材の調整は左の「素材調整」タブ
-    if (selection?.kind === "media") setLeftTab("adjust");
+    if (selection?.kind === "media" || selection?.kind === "trans") setLeftTab("adjust");
   }, [selection]);
 
   useEffect(() => {

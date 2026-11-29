@@ -1177,6 +1177,26 @@ textarea.notes::placeholder {
   right: 0;
   border-left: 1px solid color-mix(in srgb, var(--text) 66.67%, transparent);
 }
+/* 編集点の切り替えの印（A・B の上に重ねる。タイムライン・ネストの編集の両方） */
+.edit-tr {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--text) 66.67%, transparent);
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 33.33%, transparent) 0 3px, color-mix(in srgb, var(--panel) 60%, transparent) 3px 7px);
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.edit-tr.sel {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
 .se-mk {
   position: absolute;
   width: 2px;

@@ -10,7 +10,7 @@ import type { Group, Override, Track } from "../types";
 import type { GuideState } from "../gen/GuideState";
 import { DRIFT_HELP, driftText, useCueDrift } from "./drift";
 import { groupSpan, isRecGroup } from "../logic/nest";
-import { TRANS_KINDS, transDur } from "../logic/trans";
+import { TRANS_KINDS, transDur, transKindLabel, transitionSpan } from "../logic/trans";
 import { LOCK_HELP } from "../logic/pick";
 import { seLabel } from "../logic/sebank";
 import { mediaClass } from "../logic/media";
@@ -446,7 +446,7 @@ export default function Timeline() {
           {!isAudio && lockBtn(tr)}
         </>
       );
-      body = tr.clips.map((c) => {
+      const clipEls = tr.clips.map((c) => {
         const p = mprev?.id === c.id ? mprev : null;
         const start = p ? p.start : c.start;
         const dur = p ? p.dur : c.dur;
@@ -509,6 +509,43 @@ export default function Timeline() {
           </div>
         );
       });
+      // 編集点の切り替えの印（A・B の上に重ねる。区間は transitionSpan）
+      const markers: React.ReactNode[] = [];
+      for (const et of tr.transitions ?? []) {
+        const ca = tr.clips.find((x) => x.id === et.a);
+        const cb = tr.clips.find((x) => x.id === et.b);
+        if (!ca || !cb) continue;
+        const [t0, t1] = transitionSpan(et, ca, cb);
+        if (t1 <= t0) continue;
+        const sel = selection?.kind === "trans" && selection.track === tr.id && selection.a === et.a && selection.b === et.b;
+        markers.push(
+          <div
+            key={`tr-${et.a}-${et.b}`}
+            className={`edit-tr ${sel ? "sel" : ""}`}
+            style={{ left: t0 * zoom, width: Math.max(6, (t1 - t0) * zoom), top: 3, height: row.h - 6 }}
+            title={`切り替え: ${transKindLabel(et.kind)} ${(t1 - t0).toFixed(2)}s
+${ca.name} → ${cb.name}
+押して選ぶ・右クリックで削除`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              useS.setState({ selection: { kind: "trans", track: tr.id, a: et.a, b: et.b } });
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (confirm("切り替えを削除しますか？")) {
+                editDoc((d) => {
+                  const t2 = d.tracks.find((x) => x.id === tr.id);
+                  if (t2) t2.transitions = (t2.transitions ?? []).filter((x) => !(x.a === et.a && x.b === et.b));
+                });
+                useS.setState({ selection: null });
+              }
+            }}
+          >
+            <span>{transKindLabel(et.kind)}</span>
+          </div>,
+        );
+      }
+      body = [...clipEls, ...markers];
     } else if (row.kind === "voice") {
       head = (
         <>

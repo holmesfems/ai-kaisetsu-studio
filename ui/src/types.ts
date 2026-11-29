@@ -78,6 +78,7 @@ export type { Analysis };
 export type Selection =
   | { kind: "fx"; key: string }
   | { kind: "media"; track: string; clip: string }
+  | { kind: "trans"; track: string; a: string; b: string }
   | { kind: "line"; id: string }
   | { kind: "subs"; sp?: string }
   | { kind: "se"; se?: string }

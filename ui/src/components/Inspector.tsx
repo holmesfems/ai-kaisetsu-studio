@@ -21,7 +21,9 @@ import { SPEAKERS, premiereTc, tc } from "../logic/util";
 import { groupSpan, isRecGroup } from "../logic/nest";
 import SeInspector from "./SeInspector";
 import { guideAudioRow } from "../logic/guideAudio.ts";
-import { TRANS_DEFAULT_DUR, TRANS_DIRS, TRANS_KINDS, linkSwitch, prevClip, setTrans, transHasDir } from "../logic/trans";
+import { TRANS_ALIGNS, TRANS_DEFAULT_DUR, TRANS_DIRS, TRANS_KINDS, edgeHasTransition, findTransition, setTrans, transHasDir, transKindLabel, transitionSpan } from "../logic/trans";
+import type { EditTrans } from "../gen/EditTrans";
+import { addEditTransition } from "../state/media";
 
 const SCRUB_TITLE = "左右にドラッグで変更します（Shift で粗く、Ctrl で細かく）。クリックで入力、↑↓ で増減できます";
 
@@ -769,14 +771,17 @@ function GuiClipEditor({ clip }: { clip: any }) {
 }
 
 /** 入り・抜けのトランジション（素材クリップ。本体のトラックとネストで共通）。onSwitch があれば「前のクリップから切り替え」も出す */
-export function TransFields({ c, edit, onSwitch }: {
+export function TransFields({ c, edit, onSwitch, edges }: {
   c: MediaClip; edit: (fn: (cc: MediaClip) => void) => void; onSwitch?: (kind: string, dur: number) => void;
+  /** 始まり・終わりの辺に編集点の切り替えがあるか（あればその辺の入り・抜けは使われない） */
+  edges?: { start: boolean; end: boolean };
 }) {
   const side = (s: "in" | "out", label: string) => {
     const tr = s === "in" ? c.trans_in : c.trans_out;
     const help = TRANS_KINDS.find((k) => k.k === tr?.kind)?.help;
+    const off = s === "in" ? edges?.start : edges?.end;
     return (
-      <>
+      <div style={off ? { opacity: 0.45, pointerEvents: "none" } : undefined} aria-disabled={off || undefined} title={off ? "切り替えが優先されます" : undefined}>
         <div className="field">
           <label>{label}</label>
           <select value={tr?.kind ?? ""} title={help} onChange={(e) => edit((cc) => setTrans(cc, s, { kind: e.target.value }))} style={{ gridColumn: "2 / 4" }}>
@@ -796,7 +801,8 @@ export function TransFields({ c, edit, onSwitch }: {
             </select>
           </div>
         )}
-      </>
+        {off && <div className="dim2" style={{ fontSize: 11 }}>切り替えが優先されます</div>}
+      </div>
     );
   };
   return (
@@ -807,7 +813,7 @@ export function TransFields({ c, edit, onSwitch }: {
       {onSwitch && (
         <div className="row" style={{ flexWrap: "wrap", marginTop: 4 }}>
           <button
-            title="前のクリップと切れ目で重ね、前の「抜け」とこの「入り」に同じトランジションを付けます（入りがなしならフェード）"
+            title="前のクリップとの編集点に切り替えを付けます（入りがなしならフェード）。重なっていれば前のクリップの終わりを縮めます"
             onClick={() => onSwitch(c.trans_in?.kind || "fade", c.trans_in && c.trans_in.dur > 0 ? c.trans_in.dur : TRANS_DEFAULT_DUR)}
           >
             前のクリップから切り替え
@@ -816,6 +822,65 @@ export function TransFields({ c, edit, onSwitch }: {
       )}
       <div className="dim2" style={{ fontSize: 11 }}>フェードイン・アウトとは別に掛かります。プレビューと mp4 に反映されます（演出の透過 .mov には入りません）</div>
     </>
+  );
+}
+
+/** 編集点の切り替え（A → B）の調整。本体のトラックとネストで共通 */
+export function EditTransFields({ et, a, b, edit, remove }: {
+  et: EditTrans; a: MediaClip; b: MediaClip; edit: (fn: (e: EditTrans) => void) => void; remove: () => void;
+}) {
+  const [t0, t1] = transitionSpan(et, a, b);
+  return (
+    <div className="insp">
+      <h3>切り替え: {transKindLabel(et.kind)}</h3>
+      <div className="src">{a.name} → {b.name}</div>
+      <div className="row" style={{ marginTop: 8 }}>
+        <button onClick={() => player.seek(b.start)}>編集点へ</button>
+        <span className="grow" />
+        <button className="danger" onClick={() => { if (confirm("切り替えを削除しますか？")) remove(); }}>削除</button>
+      </div>
+      <div className="section">TRANSITION</div>
+      <div className="field">
+        <label>種類</label>
+        <select value={et.kind} title={TRANS_KINDS.find((k) => k.k === et.kind)?.help}
+          onChange={(e) => edit((x) => { x.kind = e.target.value; x.dir = transHasDir(x.kind) ? x.dir || "left" : ""; })} style={{ gridColumn: "2 / 4" }}>
+          {TRANS_KINDS.map((k) => <option key={k.k} value={k.k} title={k.help}>{k.label}</option>)}
+        </select>
+      </div>
+      <Num label="長さ" value={et.dur > 0 ? et.dur : TRANS_DEFAULT_DUR} def={-1e9} step={0.05} unit="秒" min={0.05} max={3}
+        onCommit={(v) => edit((x) => { x.dur = v ?? TRANS_DEFAULT_DUR; })} />
+      {transHasDir(et.kind) && (
+        <div className="field">
+          <label>{et.kind === "wipe" ? "走り出す辺" : "来る側"}</label>
+          <select value={et.dir || "left"} onChange={(e) => edit((x) => { x.dir = e.target.value; })} style={{ gridColumn: "2 / 4" }}>
+            {TRANS_DIRS.map((d) => <option key={d.k} value={d.k}>{d.label}</option>)}
+          </select>
+        </div>
+      )}
+      <div className="field">
+        <label>配置</label>
+        <select value={et.align || "center"} title={TRANS_ALIGNS.find((k) => k.k === (et.align || "center"))?.help}
+          onChange={(e) => edit((x) => { x.align = e.target.value; })} style={{ gridColumn: "2 / 4" }}>
+          {TRANS_ALIGNS.map((k) => <option key={k.k} value={k.k} title={k.help}>{k.label}</option>)}
+        </select>
+      </div>
+      <div className="dim2 ui" style={{ fontSize: 11 }}>掛かる区間 {t0.toFixed(2)} – {t1.toFixed(2)} 秒（クリップの長さを超えない範囲）。前のクリップの「抜け」・後ろのクリップの「入り」より優先されます</div>
+    </div>
+  );
+}
+
+/** 選んでいる編集点の切り替え（本体のトラック）の調整 */
+function TransitionInspector({ trackId, a, b }: { trackId: string; a: string; b: string }) {
+  const tr = useS((s) => s.project?.doc.tracks.find((x) => x.id === trackId));
+  const et = findTransition(tr, a, b);
+  const ca = tr?.clips.find((x) => x.id === a);
+  const cb = tr?.clips.find((x) => x.id === b);
+  if (!et || !ca || !cb) return <div className="empty">切り替えが見つかりません</div>;
+  const mut = (fn: (t: NonNullable<typeof tr>) => void) => editDoc((d) => { const t = d.tracks.find((x) => x.id === trackId); if (t) fn(t); });
+  return (
+    <EditTransFields et={et} a={ca} b={cb}
+      edit={(fn) => mut((t) => { const x = findTransition(t, a, b); if (x) fn(x); })}
+      remove={() => { mut((t) => { t.transitions = (t.transitions ?? []).filter((x) => !(x.a === a && x.b === b)); }); useS.setState({ selection: null }); }} />
   );
 }
 
@@ -872,10 +937,10 @@ export function MediaInspector({ trackId, c }: { trackId: string; c: MediaClip }
               const cc = d.tracks.find((x) => x.id === trackId)?.clips.find((x) => x.id === c.id);
               if (cc) fn(cc);
             })}
+            edges={edgeHasTransition(doc.tracks.find((x) => x.id === trackId), c.id)}
             onSwitch={(kind, dur) => {
-              const tr = doc.tracks.find((x) => x.id === trackId);
-              if (!tr || !prevClip(tr.clips, c)) return toast("同じトラックの前にクリップがありません", "error");
-              editDoc((d) => { linkSwitch(d.tracks.find((x) => x.id === trackId)!.clips, c.id, kind, dur); });
+              const et = addEditTransition({ track: trackId }, c.id, kind, dur);
+              if (et) useS.setState({ selection: { kind: "trans", track: trackId, a: et.a, b: et.b } });
             }}
           />
           <CropFields c={c} set={set}
@@ -1017,6 +1082,7 @@ export function MediaAdjust() {
     const c = tr?.clips.find((x) => x.id === selection.clip);
     if (tr && c) return <MediaInspector trackId={tr.id} c={c} />;
   }
+  if (selection?.kind === "trans" && doc) return <TransitionInspector trackId={selection.track} a={selection.a} b={selection.b} />;
   return <div className="empty">タイムラインかモニターで素材（立ち絵・録画・BGM・画像）を選ぶと、ここで調整できます</div>;
 }
 

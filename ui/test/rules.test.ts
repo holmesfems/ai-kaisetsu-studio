@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { FIT_LABEL, NEST_DEFAULT, fitScale, free, groupSpan, newTrack, nestMap, windowBoxOf, windowSpan } from "../src/logic/nest.ts";
 import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, insertPlacement, insertTrack, newMainTrack } from "../src/logic/media.ts";
 import { cleanOverrides, mergeOverride, stripAuto } from "../src/logic/overrides.ts";
-import { TRANS_DEFAULT_DUR, transDur } from "../src/logic/trans.ts";
+import { TRANS_DEFAULT_DUR, normalizeTransitions, transDur, transitionSpan } from "../src/logic/trans.ts";
 
 const R: any = JSON.parse(readFileSync(new URL("../../src-tauri/tests/fixtures/ui_rules.json", import.meta.url), "utf8"));
 
@@ -55,6 +55,31 @@ test("B3: RecWindow の窓", () => {
 test("B4: トランジションの実際の長さ", () => {
   near(TRANS_DEFAULT_DUR, R.trans_dur.default_dur);
   for (const c of R.trans_dur.cases) near(transDur(c.tr, c.clip_dur), c.dur, JSON.stringify(c));
+});
+
+test("B4b: 編集点の切り替えの区間", () => {
+  assert.ok(R.transition_span.length >= 8);
+  for (const c of R.transition_span) nearArr(transitionSpan(c.et, c.a, c.b), c.span, JSON.stringify(c));
+});
+
+test("B4c: 編集点の切り替えを整える", () => {
+  const { fps, cases } = R.edit_trans_normalize;
+  assert.ok(cases.length >= 5);
+  // 見本は trans_in / trans_out の無しを null で持つ。画面はキーごと省く
+  const load = (t: any) => ({
+    id: "t", kind: "image", name: "t", hidden: false, muted: false, locked: false, volume_db: 0,
+    clips: t.clips.map(({ trans_in, trans_out, ...c }: any) => ({ ...c, ...(trans_in ? { trans_in } : {}), ...(trans_out ? { trans_out } : {}) })),
+    ...(t.transitions.length ? { transitions: structuredClone(t.transitions) } : {}),
+  });
+  const dump = (t: any) => ({
+    clips: t.clips.map((c: any) => ({ id: c.id, start: c.start, dur: c.dur, trans_in: c.trans_in ?? null, trans_out: c.trans_out ?? null })),
+    transitions: t.transitions ?? [],
+  });
+  for (const c of cases) {
+    const t: any = load(c.in);
+    normalizeTransitions(t, fps);
+    assert.deepEqual(dump(t), c.out, JSON.stringify(c.in));
+  }
 });
 
 test("B5: 微調整の既定値を外す", () => {
