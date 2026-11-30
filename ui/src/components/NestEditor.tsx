@@ -6,8 +6,9 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { akf, call } from "../io/api";
 import { askConfirm } from "../io/confirm";
-import { useS } from "../state";
+import { isDocSyncPending, useS } from "../state";
 import { errorMessage } from "../logic/errors.ts";
+import { StillQueue, nestPreviewScale, shouldDrawFrame, shouldSkipStillDraw } from "../logic/framequeue";
 import { player } from "../io/player";
 import { clamp, isFormControl, isTextEntry, releaseFocus, tc, wheelAct } from "../logic/util";
 import { CropFields, EditTransFields, FadeFields, Num, Num2, TransFields } from "./Inspector";
@@ -250,8 +251,13 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
   const [err, setErr] = useState("");
   const [, setInfoTick] = useState(0);
   const seq = useRef(0);
+  const drawnSeq = useRef(0);
+  const stillFloor = useRef(0);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const inflight = useRef(0);
   const shown = useRef(-1);
+  const prevDeps = useRef<readonly unknown[] | null>(null);
   const [ghost, setGhost] = useState<{ id: string; dx: number; dy: number; s: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -280,13 +286,19 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
   const view = useRef({ vx0, vy0, vw, vh, dispW });
   view.current = { vx0, vy0, vw, vh, dispW };
 
+  const playScale = nestPreviewScale(dispW, vw, window.devicePixelRatio || 1, true);
+  // 録画枠を開いている間は、play_ready の先読み倍率・演出表示・字幕なしを NestMonitor と揃える（#42）
+  useEffect(() => {
+    player.setMonitor({ hide: [], fx: showFx, subs: false, scale: playScale });
+  }, [showFx, playScale]);
+
   const draw = useCallback(async (tt: number, play = false) => {
     const my = ++seq.current;
+    if (!play) stillFloor.current = my;
     inflight.current++;
     try {
       const v = view.current;
-      const need = (v.dispW / v.vw) * (window.devicePixelRatio || 1);
-      const s = [0.5, 0.6667, 1].find((x) => x >= need - 0.02) ?? 1;
+      const s = nestPreviewScale(v.dispW, v.vw, window.devicePixelRatio || 1, play);
       // 字幕は窓の外（画面の下）なので、窓の切り出しには描かない
       const r = await fetch(akf("/frame", { t: tt.toFixed(4), s, fx: showFx ? 1 : 0, play: play ? 1 : 0, subs: 0 }));
       if (!r.ok) {
@@ -294,7 +306,8 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
         return;
       }
       const bmp = await createImageBitmap(await r.blob());
-      if (!play && my < seq.current) return;
+      if (!shouldDrawFrame(my, drawnSeq.current, seq.current, play, stillFloor.current, playingRef.current)) return;
+      drawnSeq.current = my;
       const c = canvas.current;
       if (!c) return;
       const sc = bmp.width / 1920;
@@ -313,8 +326,15 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
     }
   }, [showFx]);
 
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+  const stillQueue = useRef<StillQueue<number> | null>(null);
+  if (!stillQueue.current) stillQueue.current = new StillQueue<number>((tt) => drawRef.current(tt, false));
+  useEffect(() => () => stillQueue.current?.clear(), []);
+
   useEffect(() => {
     if (!playing) return;
+    stillQueue.current?.clear();
     let raf = 0;
     const loop = () => {
       const f = Math.floor(player.now() * fps);
@@ -329,8 +349,17 @@ function NestMonitor({ g, nest, o, sel, setSel, showFx }: MonProps) {
   }, [playing, draw, fps]);
 
   useEffect(() => {
-    if (playing) return;
-    const id = setTimeout(() => draw(t), 16);
+    const deps = [t, playing, overrides, doc, draw, engineGen, vx0, vy0, vw, vh, dispW, backRev] as const;
+    if (playing) {
+      prevDeps.current = deps;
+      return;
+    }
+    if (shouldSkipStillDraw(prevDeps.current, deps, 3, isDocSyncPending())) {
+      prevDeps.current = deps;
+      return;
+    }
+    prevDeps.current = deps;
+    const id = setTimeout(() => stillQueue.current?.enqueue(t), 16);
     return () => clearTimeout(id);
   }, [t, playing, overrides, doc, draw, engineGen, vx0, vy0, vw, vh, dispW, backRev]);
 
