@@ -8,18 +8,71 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  # 変更されたファイルを見て、必要なジョブだけ走らせる（workflow_dispatch は全部）
+  changes:
     if: github.repository == 'holmesfems/ai-kaisetsu-studio'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      # kit が無い状態の確かめ。pip で入れた kit が混ざらないようにする（tools/test_py.py）
-      AK_PUBLIC_TEST: "1"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      js: ${{ steps.filter.outputs.js }}
+      python: ${{ steps.filter.outputs.python }}
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      # pull_request は GitHub API で差分を取れるため checkout 不要。push のときだけ git 履歴を読む
+      - if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            js:
+              - 'ui/**'
+              - 'claude-plugin/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'src-tauri/tests/fixtures/**'
+              - '.github/workflows/ci.yml'
+            python:
+              - 'engine/**'
+              - 'fxkit/**'
+              - 'voice/**'
+              - 'tools/test_py.py'
+              - 'src-tauri/tests/fixtures/**'
+              - '.github/workflows/ci.yml'
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'src-tauri/**'
+              - 'crates/**'
+              - 'mcp/**'
+              - 'ui/src/io/commands.ts'
+              - 'ui/src/gen/**'
+              - 'engine/akfx_worker.py'
+              - 'fxkit/**'
+              - 'voice/**'
+              - '.github/workflows/ci.yml'
+
+  js:
+    needs: changes
+    if: >-
+      github.repository == 'holmesfems/ai-kaisetsu-studio' &&
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.js == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -28,9 +81,25 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
 
-      - uses: Swatinem/rust-cache@v2
+      - run: npm test
+
+      - name: 画面の型チェック（tsc）
+        run: npx tsc --noEmit -p ui
+
+  python:
+    needs: changes
+    if: >-
+      github.repository == 'holmesfems/ai-kaisetsu-studio' &&
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.python == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      # kit が無い状態の確かめ。pip で入れた kit が混ざらないようにする（tools/test_py.py）
+      AK_PUBLIC_TEST: "1"
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
@@ -62,6 +131,69 @@ jobs:
             if (-not (Test-Path "$fonts\$f")) { throw "$f がありません" }
           }
 
-      - run: npm ci
+      - name: Python のテスト
+        run: python tools/test_py.py
 
-      - run: npm run test:all
+  rust:
+    needs: changes
+    if: >-
+      github.repository == 'holmesfems/ai-kaisetsu-studio' &&
+      (github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # test プロファイルは dev を継ぐ。PDB 生成・リンクを省いてビルド時間とキャッシュ容量を抑える
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # render::media::tests が ffmpeg（PATH → imageio-ffmpeg）を使う。無いと動画テストが飛ばされるので確保する
+      - name: ffmpeg を用意する（無いときだけ imageio-ffmpeg）
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            python -m pip install --disable-pip-version-check imageio-ffmpeg
+            python -c "import imageio_ffmpeg; p = imageio_ffmpeg.get_ffmpeg_exe(); assert p; print('ffmpeg:', p)"
+          } else {
+            ffmpeg -version | Select-Object -First 1
+          }
+
+      # テストが無い ak-studio のバイナリ（main.rs）と 0 件の doc テストのビルドを省き、
+      # 1 回の呼び出しでフィーチャー統合を共通化する。結合テスト（src-tauri/tests/*.rs）や doc テストを足したら、ここも変える
+      - name: Rust のテスト
+        run: cargo test --locked -p ak-proto -p ak-studio -p ak-studio-mcp --lib --bin ak-studio-mcp
+
+      - name: ts-rs の型生成物（ui/src/gen）が最新か確かめる
+        run: git diff --exit-code ui/src/gen
+
+  # ブランチ保護の必須チェック（contexts: ["test"]）を満たすまとめジョブ
+  test:
+    needs: [changes, js, python, rust]
+    if: always() && github.repository == 'holmesfems/ai-kaisetsu-studio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: すべてのジョブの結果を確かめる
+        env:
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_JS: ${{ needs.js.result }}
+          RES_PYTHON: ${{ needs.python.result }}
+          RES_RUST: ${{ needs.rust.result }}
+        run: |
+          echo "changes=$RES_CHANGES js=$RES_JS python=$RES_PYTHON rust=$RES_RUST"
+          if [ "$RES_CHANGES" != "success" ]; then
+            echo "changes ジョブが成功していません: $RES_CHANGES"
+            exit 1
+          fi
+          for name_res in "js:$RES_JS" "python:$RES_PYTHON" "rust:$RES_RUST"; do
+            name="${name_res%%:*}"
+            res="${name_res#*:}"
+            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+              echo "$name ジョブが成功していません: $res"
+              exit 1
+            fi
+          done

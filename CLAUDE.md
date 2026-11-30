@@ -106,7 +106,7 @@ python -m pip install -e fxkit --config-settings editable_mode=compat   # compat
    `Agent` で `model: "sonnet"` に、仕様のその issue の節（直し方・テスト）を渡して実装させる。1 issue ≒ 1 エージェント ≒ 1 コミット。
    触るファイルが重ならない issue は並行に出してよい（重なりうるなら `isolation: "worktree"` にするか、順に出す）。
    返ってきたら差分を自分で読み、仕様とずれていれば直させる
-3. **テスト** — マージの前に `npm run test:all`（`npm test`・`npm run test:py`・`cargo test`）を通す。CI（GitHub Actions。kit なしの `npm run test:all`）もあるが、kit を含めた確かめは手元でしかできないので、マージの前に手元でも回す。ロジックは `ui/src/logic/*.ts` の純粋な関数に寄せて `ui/test/` にテストを足す
+3. **テスト** — マージの前に `npm run test:all`（`npm test`・`npm run test:py`・`cargo test`）を通す。CI（GitHub Actions。kit なし。JS・Python・Rust のジョブに分け、変更のあったものだけ回す。`.github/workflows/ci.yml`）もあるが、kit を含めた確かめは手元でしかできないので、マージの前に手元でも回す。ロジックは `ui/src/logic/*.ts` の純粋な関数に寄せて `ui/test/` にテストを足す
 4. **GUI で確かめる（許可済み）** — 開発版を WebView2 のデバッグ用ポートを開けて起動し、Playwright の MCP（CDP でアプリの画面につなぐ）で操作・スクリーンショットして、仕様の「確かめ方」どおりに動くかを見る。
    確かめるのは回の写しで。実際の回は書き換えない。起動のコマンド・MCP の登録・computer-use・`cargo test` との並行など、手順と注意は [docs/dev-gui-check.md](docs/dev-gui-check.md)
 5. **レビュー** — `/code-review` か pr-review-toolkit のエージェント（code-reviewer・silent-failure-hunter など）で差分を見る。
