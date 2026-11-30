@@ -72,7 +72,7 @@
 - `npm run test:all`（手元の kit あり）および `AK_PUBLIC_TEST=1 python tools/test_py.py`（公開側のみ）がすべて通ること
 - `tools/test_py.py` の並列実行（既定・`-j 1`）を複数回回して衝突・フレークが無いこと
 - `npx tsc --noEmit -p ui` が通ること
-- `cargo test --locked --lib -p ak-proto -p ak-studio` と `cargo test --locked --bins -p ak-studio-mcp` で全 653 件（55 + 585 + 13、ignored 6）が実行され、`git diff --exit-code ui/src/gen` が通ること
+- `cargo test --locked -p ak-proto -p ak-studio -p ak-studio-mcp --lib --bin ak-studio-mcp` で全 653 件（55 + 585 + 13、ignored 6）が実行され、`git diff --exit-code ui/src/gen` が通ること
 - `npm run tauri build -- --no-bundle` が通り、`target/release/ak-studio.exe` が作られること（`crate-type = ["rlib"]` の副作用確認）
 
 ## 確かめ方
