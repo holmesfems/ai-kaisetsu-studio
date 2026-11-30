@@ -61,4 +61,15 @@ assert (a.t1, a.z, b.t1, b.z) == (3.0, 0.0, 5.5, 5), (a.t1, a.z, b.t1, b.z)
 # 空にすると元に戻る
 w.set_overrides({})
 assert (a.t1, a.z, b.t1, b.z) == (3.0, 0, 4.0, 5), (a.t1, a.z, b.t1, b.z)
+
+# no_placeholder の区間判定（a <= t < b。Rust の render/cache.rs の no_placeholder_at と同じ境界）
+o_spans = {"no_placeholder": [[1.0, 2.5], [4.0, 6.0]]}
+assert w._no_placeholder({"no_placeholder": True}, 5.0) is True
+assert w._no_placeholder({"no_placeholder": False}, 5.0) is False
+assert w._no_placeholder(o_spans, 0.99) is False
+assert w._no_placeholder(o_spans, 1.0) is True
+assert w._no_placeholder(o_spans, 2.49) is True
+assert w._no_placeholder(o_spans, 2.5) is False
+assert w._no_placeholder(o_spans, 4.0) is True
+assert w._no_placeholder(o_spans, 6.0) is False
 print("OK")

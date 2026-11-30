@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { akf, call } from "../io/api";
-import { editDoc, fpsOf, patchOverride, removeMark, sceneAt, selectMark, sendChat, setMarkMode, setMarkShow, setMarkState, total, upsertMark, useS } from "../state";
+import { editDoc, fpsOf, isDocSyncPending, patchOverride, removeMark, sceneAt, selectMark, sendChat, setMarkMode, setMarkShow, setMarkState, total, upsertMark, useS } from "../state";
 import { errorMessage } from "../logic/errors.ts";
+import { StillQueue, shouldDrawFrame, shouldSkipStillDraw } from "../logic/framequeue";
 import { player } from "../io/player";
 import { clamp, isTextEntry, premiereTc, releaseFocus, tc } from "../logic/util";
 import type { MediaClip } from "../types";
@@ -178,8 +179,13 @@ export default function Monitor() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [disp, setDisp] = useState({ w: 960, h: 540 });
   const seq = useRef(0);
+  const drawnSeq = useRef(0);
+  const stillFloor = useRef(0);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const inflight = useRef(0);
   const shownFrame = useRef(-1);
+  const prevDeps = useRef<readonly unknown[] | null>(null);
   const [hide, setHide] = useState<string[]>([]);
   const [selBox, setSelBox] = useState<Box | null>(null);
   const [ghost, setGhost] = useState<{ url: string; box: Box; dx: number; dy: number; s: number } | null>(null);
@@ -298,6 +304,7 @@ export default function Monitor() {
   const draw = useCallback(async (tt: number, play = false) => {
     if (useS.getState().nestKey) return; // 録画を差し込む画面が開いている間は、そちらだけ描く
     const my = ++seq.current;
+    if (!play) stillFloor.current = my;
     inflight.current++;
     try {
       const url = akf("/frame", { t: tt.toFixed(4), s: useS.getState().scale, hide: hide.join(","), play: play ? 1 : 0, subs: showSubs ? 1 : 0 });
@@ -308,7 +315,8 @@ export default function Monitor() {
         return;
       }
       const bmp = await createImageBitmap(await r.blob());
-      if (!play && my < seq.current) return; // 古い依頼（スクラブ中）
+      if (!shouldDrawFrame(my, drawnSeq.current, seq.current, play, stillFloor.current, playingRef.current)) return; // 古い依頼・順序逆転・停止後の遅着再生コマ
+      drawnSeq.current = my;
       const info = parseFrameInfo<SubInfo>(r.headers.get("X-Info"));
       if (!play) {
         setSubInfo(info.sub);
@@ -332,15 +340,23 @@ export default function Monitor() {
     }
   }, [hide, showSubs]);
 
-  // 再生が未準備の手前で待つかの判断に、モニターで隠している演出・字幕の状態を渡す（隠した分は待たない）
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+  const stillQueue = useRef<StillQueue<number> | null>(null);
+  if (!stillQueue.current) stillQueue.current = new StillQueue<number>((tt) => drawRef.current(tt, false));
+  useEffect(() => () => stillQueue.current?.clear(), []);
+
+  // 再生が未準備の手前で待つかの判断に、モニターで隠している演出・字幕・倍率の状態を渡す（録画枠が開いている間は NestMonitor が上書きし、閉じたら戻る）
   useEffect(() => {
-    player.setMonitor({ hide, subs: showSubs });
-  }, [hide, showSubs]);
+    if (nestKey) return;
+    player.setMonitor({ hide, subs: showSubs, scale });
+  }, [hide, showSubs, scale, nestKey]);
   const playWait = useS((s) => s.playWait);
 
   // 再生中: 音の時計に合わせてコマを取りに行く（間に合わなければ飛ばす）
   useEffect(() => {
     if (!playing) return;
+    stillQueue.current?.clear();
     let raf = 0;
     const fps = playFps;
     const loopFn = () => {
@@ -364,10 +380,19 @@ export default function Monitor() {
     }
   }, [playing]);
 
-  // 止まっているとき: 位置や中身が変わったら描き直す
+  // 止まっているとき: 位置や中身が変わったら描き直す（editDoc 送信待ち中は古い値での 2 重描画を省く）
   useEffect(() => {
-    if (playing) return;
-    const id = setTimeout(() => draw(t), 16);
+    const deps = [t, playing, overrides, doc, desc, scale, draw, engineGen, nestKey, backRev] as const;
+    if (playing) {
+      prevDeps.current = deps;
+      return;
+    }
+    if (shouldSkipStillDraw(prevDeps.current, deps, 3, isDocSyncPending())) {
+      prevDeps.current = deps;
+      return;
+    }
+    prevDeps.current = deps;
+    const id = setTimeout(() => stillQueue.current?.enqueue(t), 16);
     return () => clearTimeout(id);
   }, [t, playing, overrides, doc, desc, scale, draw, engineGen, nestKey, backRev]);
 

@@ -1,6 +1,7 @@
 // 演出の微調整（overrides）・回のデータ（editDoc）・回の読み込み・効果音の設定。
 import type { Snapshot } from "../gen/Snapshot";
 import { call } from "../io/api";
+import { DocSyncTracker } from "../logic/framequeue";
 import { deepEq } from "../logic/history";
 import { mergeOverride } from "../logic/overrides";
 import { normalizeDocTransitions } from "../logic/trans";
@@ -64,6 +65,12 @@ export function onOverrides(o: Record<string, Override>) {
 let docTimer: number | undefined;
 /** まだ Rust に送っていない変更。送る前に Claude から新しい doc が来たら、その上にやり直す */
 let pendingDocEdits: ((d: ProjectDoc) => void)[] = [];
+const docSync = new DocSyncTracker();
+
+/** editDoc の送信待ち・set_doc 実行中か（モニターの古い値での 2 重描画を省くため） */
+export function isDocSyncPending(): boolean {
+  return docSync.isPending();
+}
 
 export function editDoc(fn: (d: ProjectDoc) => void, hist = true) {
   const p = get().project;
@@ -77,14 +84,25 @@ export function editDoc(fn: (d: ProjectDoc) => void, hist = true) {
     normalizeDocTransitions(d, fpsOf(get()));
   };
   run(doc);
-  set({ project: { ...p, doc } });
   pendingDocEdits.push(run);
+  docSync.markQueued();
+  set({ project: { ...p, doc } });
   clearTimeout(docTimer);
   // 送るのは発火した時点の doc（作った時点の doc を送ると、その間に来た Claude の変更を消してしまう）
   docTimer = window.setTimeout(() => {
     pendingDocEdits = [];
     const d = get().project?.doc;
-    if (d) call("set_doc", { doc: d }).then(bumpBack, (e) => toastError("保存できませんでした", e));
+    if (!d) {
+      docSync.clearQueued();
+      return;
+    }
+    docSync.beginSend();
+    call("set_doc", { doc: d })
+      .catch((e) => toastError("保存できませんでした", e))
+      .finally(() => {
+        docSync.endSend();
+        bumpBack();
+      });
   }, 80);
   relayout();
 }
@@ -179,6 +197,7 @@ export async function refreshSeBank(): Promise<SeBank | null> {
 export function dropPendingDocEdits() {
   clearTimeout(docTimer);
   pendingDocEdits = [];
+  docSync.clearQueued();
 }
 
 /** 送っていない画面の変更を、新しい doc の上にやり直す（直す相手が消えていたら、その変更は捨てる） */

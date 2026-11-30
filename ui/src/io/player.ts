@@ -48,8 +48,8 @@ class Player {
   private starting = 0;
   /** この再生の終わり（秒） */
   private endT = 0;
-  /** モニターの状態（演出を隠している・字幕を消しているときは、その分を待たない） */
-  private mon = { hide: [] as string[], subs: true };
+  /** モニターの状態（演出を隠している・字幕を消しているときは、その分を待たない。録画枠では倍率・演出表示を揃える） */
+  private mon: { hide: string[]; subs: boolean; scale?: number; fx?: boolean } = { hide: [], subs: true };
   /** suspend / resume は非同期なので、順番に 1 つずつ。そのとき欲しい状態（waiting）を見て合わせる */
   private ctxChain: Promise<void> = Promise.resolve();
 
@@ -58,7 +58,7 @@ class Player {
     return this.ctx;
   }
 
-  setMonitor(m: { hide: string[]; subs: boolean }) {
+  setMonitor(m: { hide: string[]; subs: boolean; scale?: number; fx?: boolean }) {
     this.mon = m;
   }
 
@@ -98,8 +98,8 @@ class Player {
       return await call("play_ready", {
         t0: t,
         t1: Math.min(t + QUERY_AHEAD, this.endT),
-        scale: get().scale,
-        fx: this.mon.hide.length === 0,
+        scale: this.mon.scale ?? get().scale,
+        fx: this.mon.fx ?? this.mon.hide.length === 0,
         subs: this.mon.subs,
       });
     } catch (e) {
