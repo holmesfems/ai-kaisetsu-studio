@@ -180,8 +180,36 @@ pub fn any_group_at(groups: &[crate::render::engine::Group], ov: &Value, t: f64)
     })
 }
 
+/// 微調整の `no_placeholder` が時刻 t で仮表示を消すか（`akfx_worker.py` の `_no_placeholder` と同じ規則）。
+/// `true`・`false`・`null`、または全要素が数値 2 要素配列 `[a, b]` のときは `Some(bool)` を返す。
+/// 数値文字列など想定外の形（Python 側と解釈がずれうる形）は `None` を返し、安全側に倒して値を丸ごとハッシュする。
+pub fn no_placeholder_at(v: &Value, t: f64) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Null => Some(false),
+        Value::Array(arr) => {
+            let mut hit = false;
+            for item in arr {
+                let Some(pair) = item.as_array() else { return None };
+                if pair.len() != 2 {
+                    return None;
+                }
+                let (Some(a), Some(b)) = (pair[0].as_f64(), pair[1].as_f64()) else {
+                    return None;
+                };
+                if a <= t && t < b {
+                    hit = true;
+                }
+            }
+            Some(hit)
+        }
+        _ => None,
+    }
+}
+
 /// コマの鍵。そのコマに出ているクリップのキー・指紋・微調整だけから作る。
-/// キーも入れるのは、コマが RecWindow の層をクリップのキーで持つから（キーが付け替わると、ネストを挟む位置が変わる）
+/// キーも入れるのは、コマが RecWindow の層をクリップのキーで持つから（キーが付け替わると、ネストを挟む位置が変わる）。
+/// `no_placeholder` は時刻 t での真偽値に畳み込む（ネストの再生倍率や長さを変えても、覆われ方が同じコマのキャッシュを残す）
 pub fn frame_key(desc: &Desc, ov: &Value, f: i64, scale: f64, placeholder: bool) -> u64 {
     let t = f as f64 / desc.fps;
     let mut h = DefaultHasher::new();
@@ -197,6 +225,21 @@ pub fn frame_key(desc: &Desc, ov: &Value, f: i64, scale: f64, placeholder: bool)
         g.key.hash(&mut h);
         g.fp.hash(&mut h);
         if let Some(o) = ov.get(&g.key) {
+            if let Some(map) = o.as_object() {
+                if let Some(np) = map.get("no_placeholder") {
+                    if let Some(covered) = no_placeholder_at(np, t) {
+                        let mut rest = map.clone();
+                        rest.remove("no_placeholder");
+                        if !rest.is_empty() {
+                            Value::Object(rest).to_string().hash(&mut h);
+                        }
+                        if covered {
+                            "no_placeholder:1".hash(&mut h);
+                        }
+                        continue;
+                    }
+                }
+            }
             o.to_string().hash(&mut h);
         }
     }
@@ -309,5 +352,48 @@ mod tests {
         assert_eq!(k("RecWindow@c6#1"), k("RecWindow@c6#1"));
         assert_ne!(k("RecWindow@c6#1"), k("RecWindow@c7#1"));
         assert_ne!(k("RecWindow@c6#1"), k("RecWindow@c6#2"));
+    }
+
+    #[test]
+    fn no_placeholder_at_edges_and_fallback() {
+        assert_eq!(no_placeholder_at(&json!(true), 5.0), Some(true));
+        assert_eq!(no_placeholder_at(&json!(false), 5.0), Some(false));
+        assert_eq!(no_placeholder_at(&json!(null), 5.0), Some(false));
+        let spans = json!([[1.0, 2.5], [4.0, 6.0]]);
+        assert_eq!(no_placeholder_at(&spans, 0.99), Some(false));
+        assert_eq!(no_placeholder_at(&spans, 1.0), Some(true));
+        assert_eq!(no_placeholder_at(&spans, 2.49), Some(true));
+        assert_eq!(no_placeholder_at(&spans, 2.5), Some(false));
+        assert_eq!(no_placeholder_at(&spans, 4.0), Some(true));
+        assert_eq!(no_placeholder_at(&spans, 6.0), Some(false));
+        // 想定外の形（数値文字列・要素数違い）は None で安全側に倒す
+        assert_eq!(no_placeholder_at(&json!([["1.0", "2.0"]]), 1.5), None);
+        assert_eq!(no_placeholder_at(&json!([[1.0]]), 1.5), None);
+        assert_eq!(no_placeholder_at(&json!("yes"), 1.5), None);
+    }
+
+    #[test]
+    fn frame_key_folds_no_placeholder_to_bool_at_t() {
+        let d: Desc = serde_json::from_value(json!({
+            "path": "fx/a_fx.py", "end": 20.0, "fps": 10.0, "w": 1920, "h": 1080,
+            "groups": [group("RecWindow@c6#1", 5.0, 15.0)], "cues": [], "sync": [], "sync_used": [],
+            "meta": {}, "build_sec": 0.0, "stage": [], "rec_box": []
+        }))
+        .unwrap();
+        let a = json!({"RecWindow@c6#1": {"dx": 10, "no_placeholder": [[6.0, 10.0]]}});
+        let b = json!({"RecWindow@c6#1": {"dx": 10, "no_placeholder": [[6.0, 12.0]]}});
+        let dx2 = json!({"RecWindow@c6#1": {"dx": 20, "no_placeholder": [[6.0, 10.0]]}});
+        // t=8.0（f=80）はどちらも覆われているので鍵が一致（キャッシュが消えない）
+        assert_eq!(frame_key(&d, &a, 80, 0.5, true), frame_key(&d, &b, 80, 0.5, true));
+        // t=5.5（f=55）はどちらも覆われていないので鍵が一致
+        assert_eq!(frame_key(&d, &a, 55, 0.5, true), frame_key(&d, &b, 55, 0.5, true));
+        // t=11.0（f=110）は a では覆われず b では覆われるので鍵が変わる
+        assert_ne!(frame_key(&d, &a, 110, 0.5, true), frame_key(&d, &b, 110, 0.5, true));
+        // 他の項目（dx）が変われば覆われていても鍵が変わる
+        assert_ne!(frame_key(&d, &a, 80, 0.5, true), frame_key(&d, &dx2, 80, 0.5, true));
+        // 想定外の形は畳まずそのままハッシュ（値が違えば鍵も変わる）
+        let s1 = json!({"RecWindow@c6#1": {"no_placeholder": [["6.0", "10.0"]]}});
+        let s2 = json!({"RecWindow@c6#1": {"no_placeholder": [["6.0", "12.0"]]}});
+        assert_ne!(frame_key(&d, &s1, 80, 0.5, true), frame_key(&d, &s2, 80, 0.5, true));
     }
 }

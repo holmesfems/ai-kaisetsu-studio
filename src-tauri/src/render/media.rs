@@ -118,6 +118,9 @@ const MAX_DECODERS: usize = 2;
 /// 書き出し（cache=false）で、読み飛ばして先へ進める最大のコマ数。これより先は読み手を作り直す
 /// （作り直しは 1 回 0.3 秒ほど、読み飛ばしは 1 コマ 3 ms ほど）
 const READ_AHEAD: i64 = 90;
+/// モニター（cache=true）で、読み飛ばす途中のコマも JPEG キャッシュに覚える最大幅。
+/// これを超える大きな読み飛ばし（倍速再生やジャンプ）では使わない中間コマの JPEG 圧縮を省く
+const CACHE_SKIP_MAX: i64 = 2;
 
 #[derive(Default)]
 struct Decoders {
@@ -283,20 +286,22 @@ impl VideoSource {
             }
         }
         let n = (w * h * 3) as usize;
-        // この呼び出しで最後に読んだコマ（読み手が尽きたときに使う）
+        // 等速や 1〜2 コマ送りでは中間コマも覚えて「1 コマ戻る」に当て、倍速再生などの大きな読み飛ばしでは中間圧縮を省く
+        let cache_mid = cache && (idx - d.next) <= CACHE_SKIP_MAX;
+        let need_eof_prev = self.pts().is_none() && idx > 0 && idx == self.frame_count() - 1;
+        // 最後のコマが EOF だったときに使う 1 つ前のコマ
         let mut prev: Option<(i64, Rgb)> = None;
+        let mut buf = vec![0u8; n];
         loop {
-            let mut buf = vec![0u8; n];
             if let Err(e) = d.out.read_exact(&mut buf) {
                 g.list.remove(k);
                 // fps で割って読む素材の最後のコマは ffmpeg 7 までの fps フィルタが出さないので、以後は 1 つ前のコマで代える（旧#153。9 は出す）。
                 // コマ番号で読む素材（passthrough）は最後のコマも出るので、読めなければ本当の失敗としてそのまま返す
-                if self.pts().is_none() && idx > 0 && idx == self.frame_count() - 1 {
+                if need_eof_prev {
                     self.last_readable.store(idx - 1, std::sync::atomic::Ordering::Relaxed);
-                    // モニターは 1 つ前のコマを覚えたばかりなので、作り直しでキャッシュの絵を返す
-                    if let Some((p, f)) = prev.filter(|_| !cache) {
+                    if let Some((p, f)) = prev {
                         if p == idx - 1 {
-                            return Ok(f);
+                            return Ok(if cache { self.remember_and_view(p, &f) } else { f });
                         }
                     }
                     drop(g);
@@ -306,21 +311,24 @@ impl VideoSource {
             }
             let cur = d.next;
             d.next += 1;
-            let mut frame = Rgb { w, h, data: buf };
-            // 読んだコマは全部覚える（行き過ぎない限り）。返す絵は覚えた JPEG から戻す
-            if cache {
-                if cur >= idx {
-                    frame = self.remember_and_view(cur, &frame);
-                } else {
-                    self.remember(cur, &frame);
-                }
-            }
             if cur >= idx {
+                let mut frame = Rgb { w, h, data: buf };
+                // 返す絵は覚えた JPEG から戻す（1 回目と 2 回目で同じ絵にする。旧#153）
+                if cache {
+                    frame = self.remember_and_view(cur, &frame);
+                }
                 // モニター（cache=true）は JPEG のキャッシュに当たるので、書き出しの読み方だけ覚える
                 d.last = if cache { None } else { Some((cur, frame.clone())) };
                 return Ok(frame);
             }
-            prev = Some((cur, frame));
+            if cache_mid {
+                let frame = Rgb { w, h, data: std::mem::take(&mut buf) };
+                self.remember(cur, &frame);
+                buf = frame.data;
+            }
+            if need_eof_prev && cur == idx - 1 {
+                prev = Some((cur, Rgb { w, h, data: buf.clone() }));
+            }
         }
     }
 
@@ -957,6 +965,36 @@ duration {d}
         let a = v.frame_opt(25, 64, 48, true).unwrap();
         let b = v.frame_opt(25, 64, 48, true).unwrap();
         assert_eq!(max_diff(&a, &b), 0, "書き出しの読み方のあとのモニター");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// #42: 倍速再生などの大きな読み飛ばし（skip > 2）では中間コマを JPEG キャッシュせず、
+    /// 小さな送り（skip <= 2）では中間も覚える。目標コマは 1 回目と 2 回目で同じ絵のまま
+    #[test]
+    fn large_skip_does_not_cache_intermediate_frames() {
+        let Some(ff) = test_ffmpeg() else {
+            eprintln!("ffmpeg が無いので skip");
+            return;
+        };
+        let Some(path) = make_cfr_video(&ff, "skipcache") else { return };
+        let v = VideoSource::new(&ff, path.to_str().unwrap()).unwrap();
+        // 先頭 0 を読む（skip=0）→ 0 だけキャッシュ
+        v.frame_opt(0, 64, 48, true).unwrap();
+        assert_eq!(v.cache.lock().len(), 1);
+        // 8 コマ先へ飛ぶ（d.next=1 → idx=8、skip=7 > 2）→ 中間 1..=7 は覚えず 8 だけ覚える
+        let a = v.frame_opt(8, 64, 48, true).unwrap();
+        assert_eq!(v.cache.lock().len(), 2);
+        assert!(v.cache.lock().contains_key(&(64, 48, 8)));
+        assert!(!v.cache.lock().contains_key(&(64, 48, 4)));
+        // 2 回目はキャッシュに当たって画素差 0
+        let b = v.frame_opt(8, 64, 48, true).unwrap();
+        assert_eq!(max_diff(&a, &b), 0);
+        // 小さな送り（d.next=9 → idx=11、skip=2 <= 2）では中間 9・10 と目標 11 の 3 コマも覚える
+        v.frame_opt(11, 64, 48, true).unwrap();
+        assert!(v.cache.lock().contains_key(&(64, 48, 9)));
+        assert!(v.cache.lock().contains_key(&(64, 48, 10)));
+        assert!(v.cache.lock().contains_key(&(64, 48, 11)));
+        assert_eq!(v.cache.lock().len(), 5);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
