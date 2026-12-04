@@ -174,9 +174,36 @@ jobs:
             exit 1
           fi
 
+  # claude-plugin/ を変えた PR は plugin.json の version を上げる（入れ直しで反映させるため）
+  plugin-version:
+    if: github.repository == 'holmesfems/ai-kaisetsu-studio' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: claude-plugin を変えたら version が上がっているか確かめる
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          PJ=claude-plugin/ak-studio/.claude-plugin/plugin.json
+          if git diff --quiet "$BASE_SHA" HEAD -- claude-plugin/; then
+            echo "claude-plugin に変更はありません"
+            exit 0
+          fi
+          old=$(git show "$BASE_SHA:$PJ" | python3 -c "import json,sys;print(json.load(sys.stdin)['version'])")
+          new=$(python3 -c "import json;print(json.load(open('$PJ',encoding='utf8'))['version'])")
+          echo "version: $old -> $new"
+          if [ "$old" = "$new" ]; then
+            echo "::error::claude-plugin を変えたら plugin.json の version を上げてください（今: $new）"
+            exit 1
+          fi
+
   # ブランチ保護の必須チェック（contexts: ["test"]）を満たすまとめジョブ
   test:
-    needs: [changes, js, python, rust]
+    needs: [changes, js, python, rust, plugin-version]
     if: always() && github.repository == 'holmesfems/ai-kaisetsu-studio'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -187,13 +214,14 @@ jobs:
           RES_JS: ${{ needs.js.result }}
           RES_PYTHON: ${{ needs.python.result }}
           RES_RUST: ${{ needs.rust.result }}
+          RES_PLUGIN: ${{ needs.plugin-version.result }}
         run: |
           echo "changes=$RES_CHANGES js=$RES_JS python=$RES_PYTHON rust=$RES_RUST"
           if [ "$RES_CHANGES" != "success" ]; then
             echo "changes ジョブが成功していません: $RES_CHANGES"
             exit 1
           fi
-          for name_res in "js:$RES_JS" "python:$RES_PYTHON" "rust:$RES_RUST"; do
+          for name_res in "js:$RES_JS" "python:$RES_PYTHON" "rust:$RES_RUST" "plugin-version:$RES_PLUGIN"; do
             name="${name_res%%:*}"
             res="${name_res#*:}"
             if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
