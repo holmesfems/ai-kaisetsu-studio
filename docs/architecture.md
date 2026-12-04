@@ -321,3 +321,56 @@ components/    drift.tsx もここ。guide/ は攻略タブの部品
 1. **段 1 はフォルダに組み替える**（`git mv`。Rust は `app/ core/ script/ voice/ render/ export/ settings/`、画面は `logic/ io/ state/`）。
 2. **旧#26 は解析ごと Rust に持たせる**（解析のキャッシュ・署名・並び・鍵を `voice/` へ。画面は結果を受け取る）。
 3. **旧#27 の型は `ts-rs`＋`schemars`**（ドメインの型と `app/dto.rs` は ts-rs で `ui/src/gen/` に、入口をまたぐ型と HTTP の要求は `crates/ak-proto` に置いて TS の型と MCP の JSON Schema を生成。コマンド名は `io/commands.ts` の対応表で縛る）。
+
+## 5. 今の要点（2026-12-05 に CLAUDE.md から移した）
+
+CLAUDE.md を「自動のチェックで捕まらない判断」だけに縮めたときに、コードの写しにあたる説明をここへ移した（docs/spec/agent-text-audit.md）。
+
+モジュールの依存・状態の持ち主・目標の置き場所と移す順番は [docs/architecture.md](docs/architecture.md)。
+
+4 つのプロセス／部品と、Rust の共有クレート 1 つ、Python のライブラリ 2 つがある:
+
+1. **Rust 本体（`src-tauri/`）** — `core/` の `Core`（`mod.rs` に定義、微調整 `overrides.rs`・見張り `watch.rs`・合成と先読み `compose.rs`・推敲案の採否 `proposals.rs`）が回（エピソード）の状態をすべて持つ。台本・微調整・合成・先読み・ファイルの見張り（notify）。
+   - 画面とは 2 経路: Tauri の `invoke`（`app/commands.rs`、画面側は `ui/src/io/api.ts` の `call`）と、カスタム URI スキーム `akf://`（Windows では `http://akf.localhost/…`、`lib.rs`）でコマの JPEG・クリップの PNG・音声・素材ファイルを返す。変更の通知は Tauri のイベント（`on(...)`）
+   - Claude 用のローカル HTTP API（axum、`app/api.rs` / `agent.rs`）を `127.0.0.1:47815`（使用中なら空き番号）で立てる。ポートと合言葉は `%USERPROFILE%\.ak-studio\session.json`（`ak_proto::session`。Claude のデスクトップアプリの中からは `%LOCALAPPDATA%` に古い写しが重なって見えるので、そこには置かない）
+2. **Python ワーカー（`engine/akfx_worker.py`）** — 各回の `fx/<名前>_fx.py`（fxkit / fxparts）を読み込んで演出のコマを描く。シーン札・画面から足す演出・効果音の割り当ては kit（`ak_kit` / `ak_kit_basic`）経由。字幕の絵（`subtitle`）とフォント一覧（`fonts`）もここ。
+   - Rust に `include_str!` で埋め込まれ、起動時に `%LOCALAPPDATA%\ak-studio\engine\` に書き出して使う（`settings/embed.rs`）。**直したら Rust を作り直さないと反映されない**
+   - `render/engine.rs` がワーカーのプール（急ぎ・後回しの 2 列、固まったら止める・落ちたら作り直す）
+3. **MCP サーバー（`mcp/src/main.rs`）** — stdio の MCP。中身は session.json を読んで本体の HTTP API を叩くだけ。`--wait` / `--context` はフック方式用
+4. **Claude Code の Mod（`claude-plugin/ak-studio/`）** — プロンプトの上の状況の帯と、画面のチャットを `$.prompt.submit` でセッションに届ける。`skills/` は voisona-accent（声の手直し）だけ。演出・企画などのスキルは、非公開の kit の中の別の Mod（`fx-private/claude-plugin/ak-studio-fx/`）。直したら `plugin.json` の version を上げて入れ直す
+5. **入口をまたぐ型（`crates/ak-proto/`）** — 画面と HTTP で共通の型（`Scene`・`MediaProbe`・`SeBankUpdate`）と、HTTP の要求の型（`http.rs`）。ts-rs で `ui/src/gen/` の TypeScript の型に、schemars で MCP の `inputSchema` になる（`mcp/src/main.rs` の `tools()` が使う。説明文は各項目の `///` の doc コメント）。依存は軽く保つ。画面に返すだけの形（`Snapshot` など）は `src-tauri/src/app/dto.rs`。コマンド・イベントの名前と型の表は `ui/src/io/commands.ts`（`call` / `on` はこの表で型づけされる。漏れは `cargo test -p ak-studio` の `app::tests` が見つける）
+6. **fxkit（`fxkit/`）** — 演出の芯（`fxcore.py`。El・Sprite・Timeline・入り抜け・`RecWindowBase`）と、見た目つきの入口（`fxkit.py` = `from fxcore import *` ＋色・パネルなど）・部品（`fxparts.py`）・テンプレート・道具（`align_sync` など）。`fxkit.py`・`fxparts.py` は非公開の kit（`fx-private/kit/`）にある。ワーカーは部品を直接 import せず、kit の入口 `ak_kit.py`（無ければ公開の素の kit `ak_kit_basic.py`。約束は [docs/kit.md](docs/kit.md)）を通す。探す順は「回の `fx/` のコピー → `pip install -e` した `fxkit/` → アプリに埋め込んだ版（`%LOCALAPPDATA%\ak-studio\fxkit\`、`AK_FXKIT_FALLBACK`）」。回を今の版に固定するのは `python -m fxfreeze <回>`。埋め込みの表 `FXKIT_FILES` は `src-tauri/build.rs` が作る（公開の `fxkit/` ＋あれば非公開の kit のフォルダ。場所は環境変数 `AK_FX_PRIVATE`、無ければ `fx-private/kit/`（gitignore）。同じ名前のファイルが 2 つあればビルドが止まる。表を作る関数は `settings/embed_table.rs`）。kit が無くてもビルド・起動できる（素の kit で描く）。帯には使っている kit（`kit: private 1a2b3c (API 1)`）を出す
+7. **声の中継（`voice/`）** — `voice_server.py`（声の中継。回・キャッシュ・つなぎ・話者の調整は共通）と、声のエンジンのモジュール（`voisona_tts.py`・`voicevox_tts.py`、共通の部品 `voicecommon.py`。約束は [docs/voice-engine.md](docs/voice-engine.md)。設定の `voice_engine` で選び、自作の `.py` も指せる）、voisona-accent スキルの道具（`voice_review.py` など）。アプリは埋め込んだ版を `%LOCALAPPDATA%\ak-studio\voice\` に書き出して動かす（`VOICE_FILES`）。辞書は `%LOCALAPPDATA%\ak-studio\voice_dict.json`（`AK_VOICE_DICT`）
+
+### 5. 演出クリップのモデル（複数ファイルにまたがる要点）
+
+- `fx/<名前>_fx.py` の `build()` 内の `add(...)` 1 回 = 1 クリップ。キーは `部品名@c<cue>#<順番>`（例 `telop@c15#1`）で、コードの行が動いても変わらない
+- 手での調整はコードを書き換えず `fx/studio_overrides.json` に、画面から足した簡単な演出は `fx/studio_clips.json` に、RecWindow に差し込んだ録画は `studio/project.json` の `nests` に入る
+- 台本の行の追加・削除で cue 番号がずれると、`script/rekey.rs` が前の `script.srt` と今のセリフを `[話者] 文` で突き合わせ、overrides と nests のキーを付け替える（書き換え前に控えを保存）
+- コマのキャッシュ（`render/cache.rs`、LZ4）の鍵は「そのコマに出ているクリップの中身の指紋＋調整」。1 つ直してもほかの場面のキャッシュは残る
+- `fx/*.py`・`files/script.srt`・`files/script_cues.json`・`sync_points.json` の変更は自動で読み直す。同期点の手直しは `syncman.rs`（`sync_manual.json`）
+- シーン番号は Rust だけが決める（`render/scenes.rs`。ワーカーは札の絵を描くだけ）。字幕の見た目も Rust が決める（`render/subs.rs`）
+- 入り・抜けの動き（緩急・Sprite の入りの曲線・グリッチの画素）は Rust（`render/ease.rs`・`trans.rs`）が正で、fxkit は見本（`src-tauri/tests/fixtures/` の `ease.json`・`trans_curves.json`・`glitch.json`。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直す）と同じになるようにテストで縛ってある。式を変えたら見本を作り直して `fxkit/test_motion.py` も通す。ワイプの走査線の見た目は似せただけ。RecWindow の入り・抜けは RecWindow が持ち、ワーカーが desc の rec の `fade` で Rust に渡す
+
+### 5. 攻略動画（`guide/`・`core/guide.rs`）
+
+- 台本の無い回は `studio/guide.json`（型は `crates/ak-proto/src/guide.rs`）が正。素材の解析 `studio/guide_analysis.json`（非公開の kit の `fx-private/kit/guide_scan.py`。画面の「攻略」タブの「解析」が Python で動かす）を読み、`guide/plan.rs`（純粋な関数）がアンカー・固定値・カットからパートを組み立てる。出力の t → 素材のコマの対応表は `studio/guide_map.json`（組み立てるたびに書く）
+- 素材は可変 fps なので、コマ番号で読む（`render/media.rs` の `VideoSource::with_pts`・`MediaPool::video_pts`）。戦闘画面のレイヤー（70%・HUD の切り抜き・手動パートは 75% で左上）の座標は `guide/layer.rs` の `geometry` に 1 か所、合成は `core/compose.rs` の演出の手前（`core/guide.rs` の `draw_guide`）
+- 固定値は 回の guide.json の `fixed` → 設定の `guide_fixed` → 既定（`plan::effective_fixed`）。画面の表の行は `ui/src/logic/guide.ts`
+- 実際の素材での手動確認（`#[ignore]`）: `AK_TEST_GUIDE_VIDEO`・`AK_TEST_GUIDE_ANALYSIS`（・`AK_TEST_OUT`）を指定して `cargo test -p ak-studio real_ -- --ignored`
+
+### 5. 台本と声
+
+- 台本は回の `script/<名前>.yaml`（ブロックごと、行は `id`・`sp`・`start`・`text`・`memo`）。読み書き・古い `.md` からの移行は `script/`（書式 `format.rs`・読み書き `store.rs`）、推敲案の適用は `script/ops.rs`
+- 声のアクセントの手直し（`_voice.json`・`_voice_params.json`）は行の `id` が鍵。文や話者を直すと使われなくなる
+- 声は `voice/voice_server.py`（声の中継）を裏で動かし、`--engine` で選んだ声のエンジンで作る（`voice/relay.rs`。セリフの並び `VoiceItem` は `voice/layout.rs`）。**直したら Rust を作り直さないとアプリには反映されない**（埋め込み）
+- 台本の自動保存は、Claude・voisona-accent・外のエディタの変更をファイルごとに見分けて上書きしない作り（`ui/src/logic/history.ts` の merge など）。ここを触るときは外の変更を黙って消さないこと
+
+### 5. 回のフォルダとの関係
+
+編集対象はこのリポジトリの外の各回のフォルダで、回の中に `studio/`（`project.json`・チャット・推敲案・確認画像・`export/`）ができる。
+回のフォルダが並んでいる所（設定の `an_root`）と、一覧から外す「ひな形のフォルダ」（`template_dir`）の既定は空で、画面の「回を開く」・設定で選ぶ。
+今の動画の見た目・声・背景の既定はコードに書かず、非公開の `fx-private/presets/`（`subtitle.json`・`project.json`・`voisona_presets.json`・`ui/` など）をビルドで埋め込んで既定にする（無ければ素の既定）（`settings/presets.rs`、探す順は `build.rs`）。優先は「回の設定 → ユーザーの設定 → プリセット → 素の既定」。読めないプリセットは起動時の知らせに出して素の既定で動く。
+
+手元の回の題材・Claude に補足する説明・好みの表など、題材に固有の情報は非公開の `fx-private/presets/` に置く。非公開の kit があるときは、まず `fx-private/README.md` を読む。
+
