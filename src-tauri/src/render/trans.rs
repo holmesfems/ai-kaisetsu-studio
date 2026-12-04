@@ -585,7 +585,7 @@ mod tests {
 
 ", "
 ");
-        assert_eq!(read, text, "{name} が今の式と違います（式を変えたなら AK_UPDATE_FIXTURES=1 で作り直し、fxkit/test_motion.py も通す）");
+        assert_eq!(read, text, "{name} が見本と違います。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直し、`npm test`（ui_rules）/ `python tools/test_py.py fxkit`（ease・trans・glitch・script_cues）も通してください");
     }
 
     #[test]
