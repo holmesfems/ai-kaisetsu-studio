@@ -21,10 +21,11 @@ import json
 import os
 import re
 import sys
+import threading
 import traceback
 import wave
 from array import array
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
@@ -33,6 +34,13 @@ import voicecommon as vc  # noqa: E402
 
 REVIEW = TOOLS / "accent_review.html"
 PROJECT = CACHE = OUT = None  # main() で --project から決める
+
+# ---------- 糸（ThreadingHTTPServer）の守り ----------
+# リクエストは別々の糸で動く。声のエンジン（VoiSona・VOICEVOX）を叩く所（合成・話者の声の取得）と、回の切り替えは
+# ENGINE_LOCK で 1 本にする。ping・辞書の読み書き・lookup（キャッシュを読むだけ）・音声の配信は錠の外なので、合成のあいだも返る。
+ENGINE_LOCK = threading.RLock()
+# 辞書の「読んで・直して・書く」を 1 つずつにする（読むだけの load_dict は書き込みが一時ファイルの置き換えなので錠なしで読める）
+DICT_LOCK = threading.Lock()
 
 # ---------- 声のエンジン（約束 v1） ----------
 ENGINE_API = 1
@@ -132,7 +140,8 @@ def switch_project(body):
     path = root() / name if name else Path(body.get("path", ""))
     if not path.is_dir() or path.resolve() == TOOLS:
         raise ValueError(f"回のフォルダが見つかりません: {path}")
-    set_project(path)
+    with ENGINE_LOCK:  # 合成の途中で保存先（CACHE）が変わらないように、いまの合成が終わるのを待つ
+        set_project(path)
     return ping()
 
 
@@ -228,7 +237,8 @@ def speakers_info():
     for sp, p in presets["speakers"].items():
         gp = dict(p.get("global_parameters", {}))
         try:
-            info = ENGINE.voice_info(p) or {}
+            with ENGINE_LOCK:  # エンジンを叩くのは 1 本ずつ（合成と同じ錠）
+                info = ENGINE.voice_info(p) or {}
             names, err = info.get("style_names") or [], None
         except Exception as e:  # 声のエンジンが止まっていても、プリセットにある名前で出す
             info, names, err = {}, [], str(e)
@@ -299,6 +309,17 @@ def effective(body):
     return analyzed, params or None
 
 
+def write_json_atomic(path, obj):
+    """一時ファイルに書いてから置き換える（lookup が書きかけを読まないように）。"""
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
+    try:
+        tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def synth(body):
     presets, applied = presets_for(body)
     speaker, text = body["speaker"], body["text"].strip()
@@ -309,19 +330,26 @@ def synth(body):
     entries = with_extra(vc.load_dict(), body.get("dict_extra"))
     analyzed, params = effective(body)
     key = cache_key(speaker, text, analyzed, presets, entries, params)
-    meta = CACHE / f"{key}.json"
+    cache = CACHE  # 回の切り替えは ENGINE_LOCK の中だけ。ここで 1 度読んだものを最後まで使う
+    meta = cache / f"{key}.json"
     if meta.exists():
         return dict(json.loads(meta.read_text(encoding="utf-8")), speaker_params=applied)
-    CACHE.mkdir(exist_ok=True)
-    r = ENGINE.synthesize(speaker, text, CACHE / f"{key}.wav", presets, analyzed, entries, params)
-    r.update(id=key, speaker=speaker, text=text)
-    meta.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+    with ENGINE_LOCK:  # エンジンを叩くのは 1 本ずつ（待っているあいだに別の糸が同じ物を作ったかもしれないので、もう一度見る）
+        cache = CACHE
+        meta = cache / f"{key}.json"
+        if meta.exists():
+            return dict(json.loads(meta.read_text(encoding="utf-8")), speaker_params=applied)
+        cache.mkdir(exist_ok=True)
+        r = ENGINE.synthesize(speaker, text, cache / f"{key}.wav", presets, analyzed, entries, params)
+        r.update(id=key, speaker=speaker, text=text)
+        write_json_atomic(meta, r)
     return dict(r, speaker_params=applied)  # 使った話者の声（AK Studio が、古い中継でないかを確かめる）
 
 
 def lookup(body):
     """作り直さずに、キャッシュにある解析結果だけを返す（無ければ null）。"""
     base, entries, out = load_presets(), vc.load_dict(), []
+    cache = CACHE  # 回の切り替えと重なっても、1 回の問い合わせは同じ回のキャッシュを見る
     for it in body["items"]:
         text = (it.get("text") or "").strip()
         if it.get("speaker") not in base["speakers"] or not text:
@@ -329,7 +357,7 @@ def lookup(body):
             continue
         presets, applied = presets_for(it, base)
         analyzed, params = effective(it)
-        meta = CACHE / f"{cache_key(it['speaker'], text, analyzed, presets, entries, params)}.json"
+        meta = cache / f"{cache_key(it['speaker'], text, analyzed, presets, entries, params)}.json"
         out.append(dict(json.loads(meta.read_text(encoding="utf-8")), speaker_params=applied) if meta.exists() else None)
     return {"results": out}
 
@@ -476,12 +504,20 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/review/result":
                 return self.send(200, save_review(body))
             if self.path == "/api/dict":
-                vc.save_dict(body["entries"])
-                return self.send(200, {"entries": vc.load_dict()})
+                with DICT_LOCK:
+                    vc.save_dict(body["entries"])
+                    return self.send(200, {"entries": vc.load_dict()})
             self.send(404, {"error": "not found"})
         except Exception as e:  # エディタにそのまま見せる
             traceback.print_exc()
             self.send(500, {"error": str(e)})
+
+
+def make_server(port):
+    """リクエストごとに糸を立てるサーバー。糸は終了を待たない（daemon）。"""
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv.daemon_threads = True
+    return srv
 
 
 def main():
@@ -504,7 +540,7 @@ def main():
     print(f"プロジェクト: {PROJECT}")
     print(f"辞書: {vc.dict_path()}")
     print(f"アクセントの確認: http://localhost:{port}/review  （止めるときは Ctrl+C）")
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    make_server(port).serve_forever()
 
 
 if __name__ == "__main__":
