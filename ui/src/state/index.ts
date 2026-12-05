@@ -6,7 +6,6 @@ import type { ChatMsg, Proposal, SeBank } from "../types";
 import { applyExternal } from "./history";
 import { receiveLayout, receiveScript, relayout } from "./script";
 import { loadSpeakersInfo, onSynthProgress } from "./voice";
-import { toastError } from "./store";
 import { applySnapshot, onOverrides, openProject, refreshScenes, replayPendingDocEdits } from "./project";
 import { loadMarks, receiveMarks } from "./marks";
 import { refreshSubCheck } from "./subs";
