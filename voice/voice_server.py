@@ -397,9 +397,10 @@ def assemble(body):
     presets = load_presets()
     gap = float(body.get("gap", presets.get("line_gap", 0.3)))
     name = re.sub(r'[\\/:*?"<>|]', "_", body.get("name") or "talk")
+    cache, out = CACHE, OUT  # 回の切り替えと重なっても、1 回の書き出しは同じ回のフォルダを使う
     clips, rate = [], None
     for it in body["items"]:
-        r, s = read_wav(CACHE / f"{it['id']}.wav")
+        r, s = read_wav(cache / f"{it['id']}.wav")
         if rate and r != rate:
             raise ValueError("サンプリングレートがそろっていません")
         rate = r
@@ -435,19 +436,19 @@ def assemble(body):
         per_sp[it["speaker"]].append((a, b, it["subtitle"]))
     cues.sort()
 
-    OUT.mkdir(exist_ok=True)
+    out.mkdir(exist_ok=True)
     files = []
     if overlap:
         mix = array("h", (max(-32768, min(32767, v)) for v in mix))
-    write_wav(OUT / f"{name}_full.wav", rate, mix)
+    write_wav(out / f"{name}_full.wav", rate, mix)
     files.append(f"{name}_full.wav")
     for sp in speakers:
-        write_wav(OUT / f"{name}_{sp}.wav", rate, tracks[sp])
-        write_srt(OUT / f"{name}_{sp}.srt", per_sp[sp])
+        write_wav(out / f"{name}_{sp}.wav", rate, tracks[sp])
+        write_srt(out / f"{name}_{sp}.srt", per_sp[sp])
         files += [f"{name}_{sp}.wav", f"{name}_{sp}.srt"]
-    write_srt(OUT / f"{name}.srt", cues)
+    write_srt(out / f"{name}.srt", cues)
     files.append(f"{name}.srt")
-    return {"dir": str(OUT), "files": files, "seconds": round(total / rate, 2), "lines": len(clips)}
+    return {"dir": str(out), "files": files, "seconds": round(total / rate, 2), "lines": len(clips)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -486,8 +487,9 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self.send(500, {"error": str(e)})
         m = re.fullmatch(r"/audio/([0-9a-f]{16})\.wav", path)
-        if m and (CACHE / f"{m[1]}.wav").exists():
-            return self.send(200, (CACHE / f"{m[1]}.wav").read_bytes(), "audio/wav")
+        wav = CACHE / f"{m[1]}.wav" if m else None  # 1 度だけ読む（回の切り替えと重なっても同じ回のファイル）
+        if wav and wav.exists():
+            return self.send(200, wav.read_bytes(), "audio/wav")
         self.send(404, {"error": "not found"})
 
     def do_POST(self):

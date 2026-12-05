@@ -196,9 +196,15 @@ impl Inner {
         self.queues.iter_mut().find_map(|q| q.pop_front())
     }
 
-    /// 新しい頼みを受ける前の整理: 何も動いていなければ新しい仕事として数え直す。止まっていたら動かし直す
+    /// 一括の頼みが待ちにも作成中にも無いか（先の行・試聴だけが動いていても、一括の数は数え直してよい）
+    fn batch_idle(&self) -> bool {
+        self.queues[Prio::Batch as usize].is_empty() && !self.inflight.as_ref().is_some_and(|t| t.prio == Prio::Batch)
+    }
+
+    /// 新しい頼みを受ける前の整理: 一括が動いていなければ一括の数を数え直す。止まっていたら動かし直す
     fn begin(&mut self) {
-        if !self.busy() {
+        // 再生しながらの作成（先の行）が続いていても、前の一括の数・失敗を次の一括へ持ち越さない
+        if self.batch_idle() {
             self.n = 0;
             self.i = 0;
             self.done = 0;
@@ -394,7 +400,7 @@ impl SynthJob {
     }
 
     /// 一括の頼み。`lines` は (行の id, 話者)。`replace_sp` があれば、その話者の待っている一括の頼みを先に捨てて入れ替える
-    /// （話者の声を変えたための作り直しを、続けて変えたとき）。足した数を返す。台本が None なら作る直前の Core の台本で作る
+    /// （話者の声を変えたための作り直しを、続けて変えたとき）。頼んだ行の数を返す（待ち・作成中の同じ行にまとめた分も数える）。台本が None なら作る直前の Core の台本で作る
     pub fn batch(&self, be: &Arc<dyn SynthBackend>, script: Option<Arc<Script>>, lines: Vec<(String, String)>, replace_sp: Option<&str>) -> usize {
         let stamp = be.stamp();
         let mut g = self.sh.m.lock();
@@ -404,17 +410,14 @@ impl SynthJob {
             let gone = g.drop_queued(&[Prio::Batch], "作り直しの頼みを入れ替えました", |t| t.sp == sp);
             g.n = g.n.saturating_sub(gone);
         }
-        let mut added = 0;
+        // 返すのは頼んだ行の数（待ち・作成中の同じ行にまとめた分も含む。0 なら作る物が無い）
+        let asked = lines.len();
         for (id, sp) in lines {
-            let before = g.n;
             g.add(Task { line_id: id, sp, prio: Prio::Batch, script: script.clone(), stamp: stamp.clone(), waiters: vec![], from_batch: false });
-            if g.n > before {
-                added += 1;
-            }
         }
         self.changed(be, g);
         self.kick(be);
-        added
+        asked
     }
 
     /// 再生位置の先の行。前の「先の行」の頼みは捨てて入れ替える（空ならやめる）
@@ -422,6 +425,11 @@ impl SynthJob {
         let stamp = be.stamp();
         let mut g = self.sh.m.lock();
         g.clear_ahead("再生位置が動いたため入れ替えました");
+        // 声のエンジンのエラーで止まった後は、再生位置が動いたことでは動き直さない（人が一括・試聴を頼んだときだけ動き直す）
+        if matches!(g.stop, Some((StopCause::Errors, _))) {
+            self.changed(be, g);
+            return;
+        }
         if !lines.is_empty() {
             g.begin();
         }
@@ -530,7 +538,8 @@ impl SynthJob {
                     Ok(Some(a))
                 }
                 Ok(Outcome::Skipped(a)) => {
-                    // もう作ってあった
+                    // もう作ってあった（失敗が「続いた」の数え方でも、間に挟まれば続いていない）
+                    g.fails = 0;
                     g.outcomes.insert(line_id.clone(), None);
                     if prio == Prio::Batch {
                         g.done += 1;
@@ -733,11 +742,13 @@ impl Core {
             Some(sel) => {
                 let mut out = vec![];
                 for q in sel {
-                    let hit = all.iter().find(|x| match q {
-                        serde_json::Value::Number(n) => n.as_u64() == Some(x.n as u64),
-                        serde_json::Value::String(id) => &x.l.id == id || id.parse::<u64>().ok() == Some(x.n as u64),
-                        _ => false,
-                    });
+                    // 文字列はまず行の id として全行を探し、無いときだけ数字として通し番号に当てる
+                    let by_n = |n: Option<u64>| all.iter().find(|x| n == Some(x.n as u64));
+                    let hit = match q {
+                        serde_json::Value::Number(n) => by_n(n.as_u64()),
+                        serde_json::Value::String(id) => all.iter().find(|x| &x.l.id == id).or_else(|| by_n(id.parse::<u64>().ok())),
+                        _ => None,
+                    };
                     let Some(x) = hit else {
                         return Err(crate::app::error::bad_input(format!("行が見つかりません（読み上げる行の通し番号か id を指してください）: {q}")));
                     };
@@ -1181,5 +1192,72 @@ mod tests {
             let w = job.wait(&[id.clone()], Duration::from_secs(5));
             assert_eq!(w.outstanding, 0, "{k} 回目の頼み（{id}）が待ちに残った");
         }
+    }
+
+    /// 先の行の頼みが続いていても、次の一括は数え直す（前の一括の数を持ち越さない）
+    #[test]
+    fn next_batch_recounts_even_while_ahead_keeps_running() {
+        let f = Fake::new();
+        let be = f.be();
+        let job = SynthJob::new();
+        let (started, go) = f.gated();
+        job.batch(&be, Some(Arc::new(script(&["a"]))), ids(&["a"]), None);
+        assert_eq!(started.recv_timeout(Duration::from_secs(5)).unwrap(), "a");
+        // 一括の a を作っている間に先の行 b を頼み、a が終わったら b が作成中のまま次の一括を頼む
+        job.ahead(&be, Arc::new(script(&["b"])), ids(&["b"]));
+        go.send(()).unwrap();
+        assert_eq!(started.recv_timeout(Duration::from_secs(5)).unwrap(), "b");
+        let n = job.batch(&be, Some(Arc::new(script(&["c", "d"]))), ids(&["c", "d"]), None);
+        assert_eq!(n, 2);
+        let p = job.progress();
+        assert_eq!((p.n, p.i, p.done), (2, 0, 0), "前の一括の数を持ち越さない: {p:?}");
+        for _ in 0..3 {
+            go.send(()).unwrap();
+        }
+        wait_idle(&job);
+    }
+
+    /// エラーで止まった後は、先の行の頼みでは動き直さない
+    #[test]
+    fn ahead_does_not_restart_after_errors_stop() {
+        let f = Fake::new();
+        let be = f.be();
+        let job = SynthJob::new();
+        *f.fail.lock() = vec!["a".into(), "b".into()];
+        job.batch(&be, Some(Arc::new(script(&["a", "b"]))), ids(&["a", "b"]), None);
+        let p = wait_idle(&job);
+        assert_eq!(p.state, SynthState::Stopped);
+        job.ahead(&be, Arc::new(script(&["c"])), ids(&["c"]));
+        let p = wait_idle(&job);
+        assert_eq!(p.state, SynthState::Stopped, "止まったまま: {p:?}");
+        assert_eq!(*f.calls.lock(), ["a", "b"], "c は作らない");
+    }
+
+    /// 作ってあった行を挟んだ失敗は「続いた」に数えない
+    #[test]
+    fn skipped_line_breaks_the_failure_streak() {
+        let f = Fake::new();
+        let be = f.be();
+        let job = SynthJob::new();
+        *f.fail.lock() = vec!["a".into(), "c".into()];
+        f.made.lock().insert("b".into(), an("b"));
+        job.batch(&be, Some(Arc::new(script(&["a", "b", "c", "d"]))), ids(&["a", "b", "c", "d"]), None);
+        let p = wait_idle(&job);
+        assert_ne!(p.state, SynthState::Stopped, "{p:?}");
+        assert_eq!(*f.calls.lock(), ["a", "c", "d"]);
+    }
+
+    /// 作成中の行にまとめた分も、頼んだ数に入る（画面が「すべて作成しました」と誤って出さない）
+    #[test]
+    fn batch_counts_lines_merged_into_running_ones() {
+        let f = Fake::new();
+        let be = f.be();
+        let job = SynthJob::new();
+        let (started, go) = f.gated();
+        job.ahead(&be, Arc::new(script(&["a"])), ids(&["a"]));
+        assert_eq!(started.recv_timeout(Duration::from_secs(5)).unwrap(), "a");
+        assert_eq!(job.batch(&be, Some(Arc::new(script(&["a"]))), ids(&["a"]), None), 1);
+        go.send(()).unwrap();
+        wait_idle(&job);
     }
 }
