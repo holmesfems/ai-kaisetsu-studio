@@ -10,7 +10,7 @@
 // tools() の json! が長くなったので、マクロの展開の深さを広げる
 #![recursion_limit = "256"]
 
-use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, SubsSetReq, UiFocus};
+use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, SubsSetReq, UiFocus, VoiceSynthReq};
 use ak_proto::schema::input_schema;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -76,6 +76,8 @@ const INSTRUCTIONS: &str = r#"AK Studio（解説動画の編集アプリ）と�
   印はユーザーが済にするか、あなたが済にするまで残る。marks_list で今の印を読み（既定は送られたもので済でないもの。all=true で全部）、
   直したら render_still で確認画像を撮って mark_resolve（id・note=直した内容の一言・image=その画像のパス）で済にする。
   迷ったところ・確認してほしい所は mark_add（color・shape・note・t）で自分の印として示せる（破線で出る）。印は消せない・戻せない（ユーザーが画面で）。
+- 声（音声）: voice_synth で、声の無い行（lines で絞れる）を AK Studio の裏の仕事で作らせて待つ。state が running ならもう一度呼んで待つ。
+  **stopped なら呼び直さず、reason（声のエンジンのエラーが続いた・中止など）をユーザーに知らせる**。行ごとの error・unread（読めなかった言葉）も見る。
 - アクセント・読みの直しは voisona-accent スキル。
 - 書き出し（export）は時間がかかるので、ユーザーに頼まれたときだけ。"#;
 
@@ -174,6 +176,8 @@ fn tools() -> Value {
          "inputSchema": input_schema::<ProposeReq>()},
         {"name": "script_apply", "description": "台本を直接書き換える（ユーザーが「直接直して」と頼んだときだけ。ふだんは script_propose）。台本（script/）の無い回でも、block_add で台本ができる",
          "inputSchema": input_schema::<ApplyReq>()},
+        {"name": "voice_synth", "description": "声（音声）をまとめて作る。作るのは AK Studio の裏の仕事（声のエンジンへ 1 行ずつ。画面の試聴・再生しながらの作成が先に割り込む）で、終わるまで最大 wait 秒待つ。lines（script_read の通し番号 n か行の id の配列）を省くと、今の調整で声がまだ無い行を全部作る。返りの state: done=頼んだ行は全部終わった / running=まだ作っている（もう一度呼んで待つ）/ stopped=止まった（声のエンジンのエラーが続いた・画面で中止など。**呼び直さず、reason をユーザーに知らせる**）。行ごとに n・id・duration（秒）・unread（読めなかった言葉）・error、まだの行の数が pending",
+         "inputSchema": input_schema::<VoiceSynthReq>()},
         {"name": "memo_write", "description": "台本の構成メモ（script/_memo.md）を書き換える",
          "inputSchema": input_schema::<MemoReq>()},
         {"name": "clips_list", "description": "演出クリップ（1 回の add(...) = 1 クリップ）の一覧。キー・部品名・コードの行・時刻（微調整後）・シーン・今の微調整。RecWindow（録画の窓）には nest（差し込んだ録画のクリップ数・素材が無い区間 missing・PLAYBACK の区切り segs）が付く",
@@ -290,6 +294,11 @@ fn call_tool(name: &str, a: &Value) -> Value {
         "script_propose" => api("POST", "/api/script/propose", Some(a.clone()), 30),
         "script_apply" => api("POST", "/api/script/apply", Some(a.clone()), 30),
         "memo_write" => api("POST", "/api/memo", Some(a.clone()), 30),
+        // 待つ秒数（既定 120・最大 600）より長く HTTP を待つ
+        "voice_synth" => {
+            let wait = a["wait"].as_u64().unwrap_or(120).min(600);
+            api("POST", "/api/voice/synth", Some(if a.is_null() { json!({}) } else { a.clone() }), wait + 30)
+        }
         "clips_list" => {
             let mut q = vec![];
             for k in ["from", "to"] {
@@ -661,7 +670,8 @@ mod tests {
     fn generated_schemas_keep_property_names_and_required() {
         let t = tools();
         // (ツール, properties, required)。手書きだった頃の値
-        let table: [(&str, &[&str], &[&str]); 19] = [
+        let table: [(&str, &[&str], &[&str]); 20] = [
+            ("voice_synth", &["lines", "wait"], &[]),
             ("subs_set", &["items", "reason"], &["items"]),
             ("script_propose", &["items", "note", "title"], &["items"]),
             ("script_apply", &["items", "title"], &["items"]),
@@ -765,6 +775,25 @@ mod tests {
         for name in ["render_sheet", "sync_report"] {
             assert!(INSTRUCTIONS.contains(name), "{name} が INSTRUCTIONS に無い");
         }
+    }
+
+    /// voice_synth: 引数の見本（lines は通し番号か id の配列・wait は整数）と、止まったら呼び直さない説明
+    #[test]
+    fn voice_synth_tool_is_described() {
+        let t = tools();
+        let tl = tool(&t, "voice_synth");
+        let s = &tl["inputSchema"];
+        assert_eq!(s["type"], "object");
+        assert_eq!(names(s, "properties"), ["lines", "wait"]);
+        assert!(names(s, "required").is_empty());
+        assert_eq!(s["properties"]["lines"]["type"], "array");
+        assert_eq!(s["properties"]["lines"]["items"]["type"], json!(["integer", "string"]));
+        assert_eq!(s["properties"]["wait"]["type"], "integer");
+        let d = tl["description"].as_str().unwrap();
+        for w in ["running", "stopped", "呼び直さず", "reason", "pending"] {
+            assert!(d.contains(w), "voice_synth の説明に {w} が無い");
+        }
+        assert!(INSTRUCTIONS.contains("voice_synth") && INSTRUCTIONS.contains("呼び直さず"));
     }
 
     #[test]

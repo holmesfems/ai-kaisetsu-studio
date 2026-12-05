@@ -1,6 +1,7 @@
 //! 声の解析とセリフの並びを Rust が持つ。台本・間隔・解析が変わったら `refresh_voice` で並べ直し、画面に配る。
 //! 計算そのものは `voice/` の関数（`analysis::lookup`・`layout::layout`・`layout::infer_gaps`）。ここは持ち物と調停だけ。
 
+use super::synthjob::{Made, Stamp};
 use super::Core;
 use crate::app::dto::VoiceSnapshot;
 use crate::script::Script;
@@ -46,6 +47,11 @@ impl VoiceState {
     }
 
     /// 回を開いたとき: 解析も並びも空にする（辞書は回の外のものなので残す）
+    /// 回の世代（回を開くたびに増える）
+    pub fn gen(&self) -> u64 {
+        self.gen
+    }
+
     pub fn reset(&mut self) {
         let mut analyses = Analyses::default();
         analyses.set_dict(self.analyses.dict().clone());
@@ -93,6 +99,7 @@ impl Core {
         self.sync_speakers_file();
         // 前のエンジンの長さ・音素で並べたままにしない（sig はエンジンを見ないので、捨てないと取り直されない）
         self.vstate.write().reset();
+        self.synth_reset("声のエンジンを切り替えたため、音声は作成しませんでした");
         self.voice_up.store(false, Ordering::SeqCst);
         self.engine_switched.store(true, Ordering::SeqCst);
         self.refresh_voice(false);
@@ -330,16 +337,25 @@ impl Core {
         LayoutState { items: l.items, total: l.total, ready: v.ready }
     }
 
-    /// 1 行の音声を作る（`voice_synth`）。送られた台本の値で作り、解析に入れて配る。台本の中に無い行は None
-    pub fn synth_line(&self, s: &Script, line_id: &str) -> Result<Option<Analysis>> {
+    /// 1 行の音声を作る（声の作成の仕事から呼ばれる）。送られた台本の値で作り、解析に入れて配る。台本の中に無い行は NotInScript。
+    /// `stamp`（頼まれたときの回の世代とエンジン）が、解析へ入れるときの今と違えば、入れずに Stale で返す
+    /// （作っているあいだに回を切り替えても、前の回の声を新しい回に混ぜない）
+    pub(crate) fn synth_line(&self, stamp: &Stamp, s: &Script, line_id: &str) -> Result<Made> {
         let dict = self.reload_voice_dict();
-        let Some(r) = analysis::synth(&self.voice, s, line_id, &dict)? else { return Ok(None) };
-        self.vstate.write().analyses.insert(r.key.clone(), r.analysis.clone(), r.sig);
+        let Some(r) = analysis::synth(&self.voice, s, line_id, &dict)? else { return Ok(Made::NotInScript) };
+        {
+            // 確かめと入れるのを同じ錠の中でする（確かめたあとに回が変わらない）
+            let mut v = self.vstate.write();
+            if v.gen != stamp.gen || self.settings.get().voice_engine != stamp.engine {
+                return Ok(Made::Stale);
+            }
+            v.analyses.insert(r.key.clone(), r.analysis.clone(), r.sig);
+        }
         let mut entries = HashMap::new();
         entries.insert(r.key, r.analysis.clone());
         self.emit("analysis", AnalysisUpdate { entries });
         self.refresh_voice(false);
-        Ok(Some(r.analysis))
+        Ok(Made::Made(r.analysis))
     }
 
     /// 解析から消す（辞書を変えたとき）
