@@ -474,10 +474,14 @@ impl SynthJob {
 
     /// 作業の糸の本体。待ちが無くなるか止まるまで、優先度の高い順に 1 行ずつ作る
     fn work(&self, be: &Arc<dyn SynthBackend>) {
-        // 途中で panic しても、作業の糸が居る印が残って二度と動かなくならないように
+        // 途中で panic しても、作業の糸が居る印が残って二度と動かなくならないように。
+        // ふつうに終わるときは、待ちが無いと見た錠の中で印を外す（外れる前に来た頼みを取りこぼさない）。Guard は panic のときだけ外す
         struct Guard<'a>(&'a SynthJob);
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
+                if !std::thread::panicking() {
+                    return;
+                }
                 let mut g = self.0.sh.m.lock();
                 g.worker = false;
                 if let Some(t) = g.inflight.take() {
@@ -500,7 +504,9 @@ impl SynthJob {
                         job
                     }
                     None => {
-                        // 待ちが無い: 終わりを配って、作業の糸をやめる（居る印は Guard が外す）
+                        // 待ちが無い: 錠の中で居る印を外し、終わりを配って、作業の糸をやめる
+                        // （錠を放してから外すと、その間に来た頼みを kick が「糸が居る」と見て、誰も作らなくなる）
+                        g.worker = false;
                         let p = g.snapshot();
                         be.publish(&p);
                         drop(g);
@@ -514,7 +520,6 @@ impl SynthJob {
             let mut g = self.sh.m.lock();
             let t = g.inflight.take();
             let waiters = t.map(|t| t.waiters).unwrap_or_default();
-            let mut stopped_now = false;
             let reply: Reply = match r {
                 Ok(Outcome::Made(a)) => {
                     g.fails = 0;
@@ -547,7 +552,6 @@ impl SynthJob {
                     }
                     g.fails += 1;
                     if g.fails >= MAX_FAILS_IN_ROW {
-                        stopped_now = true;
                         g.stop = Some((StopCause::Errors, format!("声のエンジンのエラーが続いたため: {}", a.message)));
                         g.drop_queued(&[Prio::Preview, Prio::Ahead, Prio::Batch], &format!("声のエンジンのエラーが続いたため作成しませんでした: {}", a.message), |_| true);
                     }
@@ -562,7 +566,7 @@ impl SynthJob {
             be.publish(&p);
             drop(g);
             self.sh.cv.notify_all();
-            let _ = stopped_now; // 止まったときは待ちを捨ててあるので、次の周回で待ちが無いことを見て終わる
+            // 止まったときは待ちを捨ててあるので、次の周回で待ちが無いことを見て終わる
         }
     }
 
@@ -1162,5 +1166,20 @@ mod tests {
         assert_eq!(w.outstanding, 1);
         go.send(()).unwrap();
         wait_idle(&job);
+    }
+
+    /// 作業の糸が終わる間際に来た頼みを取りこぼさない（待ちが空と見てから居る印を外すまでの隙）
+    #[test]
+    fn request_right_after_worker_ends_is_not_lost() {
+        let f = Fake::new();
+        let be = f.be();
+        let job = SynthJob::new();
+        for k in 0..300 {
+            let id = ["a", "b", "c", "d", "e", "f"][k % 6].to_string();
+            f.made.lock().remove(&id);
+            job.batch(&be, None, vec![(id.clone(), "トーク1".into())], None);
+            let w = job.wait(&[id.clone()], Duration::from_secs(5));
+            assert_eq!(w.outstanding, 0, "{k} 回目の頼み（{id}）が待ちに残った");
+        }
     }
 }

@@ -46,12 +46,12 @@ impl VoiceState {
         }
     }
 
-    /// 回を開いたとき: 解析も並びも空にする（辞書は回の外のものなので残す）
     /// 回の世代（回を開くたびに増える）
     pub fn gen(&self) -> u64 {
         self.gen
     }
 
+    /// 回を開いたとき: 解析も並びも空にする（辞書は回の外のものなので残す）
     pub fn reset(&mut self) {
         let mut analyses = Analyses::default();
         analyses.set_dict(self.analyses.dict().clone());
