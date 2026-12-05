@@ -27,19 +27,44 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 生の書き込みの "相対パス:行" を返す（#[cfg(test)] 以降・コメント行は除く）
+/// 生の書き込みの "相対パス:行" を返す（コメント行と、`#[cfg(test)]` の付いた `mod … {` の中は除く）。
+/// `#[cfg(test)] mod x;` や match の腕に付いた `#[cfg(test)]` では止めない（その後ろの本番のコードも見る）
 fn raw_writes(rel: &str, src: &str) -> Vec<String> {
+    let lines: Vec<&str> = src.lines().collect();
     let mut hits = vec![];
-    for (i, line) in src.lines().enumerate() {
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
         if line.trim() == "#[cfg(test)]" {
-            break;
+            let next = lines[i + 1..].iter().position(|l| !l.trim().is_empty()).map(|k| i + 1 + k);
+            if let Some(j) = next {
+                let t = lines[j].trim();
+                if (t.starts_with("mod ") || t.starts_with("pub mod ")) && t.contains('{') {
+                    // テストの mod の終わりまで、括弧の深さを数えて飛ばす
+                    let mut depth = 0i32;
+                    let mut k = j;
+                    while k < lines.len() {
+                        depth += lines[k].matches('{').count() as i32 - lines[k].matches('}').count() as i32;
+                        k += 1;
+                        if depth <= 0 {
+                            break;
+                        }
+                    }
+                    i = k;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
         }
         if line.trim_start().starts_with("//") {
+            i += 1;
             continue;
         }
         if PATTERNS.iter().any(|p| line.contains(p)) {
             hits.push(format!("{rel}:{}", i + 1));
         }
+        i += 1;
     }
     hits
 }
@@ -69,4 +94,26 @@ fn no_raw_file_writes_outside_write_atomic() {
 fn raw_writes_ignores_test_mod_and_comments() {
     let src = "fn a() { std::fs::write(p, x); }\n// fs::write(\n#[cfg(test)]\nmod t { fn b() { std::fs::write(p, x); } }\n";
     assert_eq!(raw_writes("x.rs", src), vec!["x.rs:1".to_string()]);
+}
+
+#[test]
+fn raw_writes_keeps_scanning_after_cfg_test_on_items() {
+    // #[cfg(test)] mod x; や match の腕の後ろの本番のコードも見る。テストの mod の後ろも見る
+    let src = "#[cfg(test)]
+mod embed_table;
+fn a() {
+    match k {
+        #[cfg(test)]
+        \"t\" => 1,
+        _ => 2,
+    };
+    std::fs::write(p, x);
+}
+#[cfg(test)]
+mod tests {
+    fn b() { std::fs::write(p, x); }
+}
+fn c() { File::create(p); }
+";
+    assert_eq!(raw_writes("x.rs", src), vec!["x.rs:9".to_string(), "x.rs:15".to_string()]);
 }
