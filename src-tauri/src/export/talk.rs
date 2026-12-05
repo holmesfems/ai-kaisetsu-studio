@@ -286,8 +286,8 @@ mod tests {
             std::fs::write(fixture("script_cues.srt"), &srt).unwrap();
         }
         let read = |n: &str| std::fs::read_to_string(fixture(n)).unwrap().replace("\r\n", "\n");
-        assert_eq!(json, read("script_cues.json"));
-        assert_eq!(srt, read("script_cues.srt"));
+        assert_eq!(json, read("script_cues.json"), "script_cues.json が見本と違います。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直し、`npm test`（ui_rules）/ `python tools/test_py.py fxkit`（ease・trans・glitch・script_cues）も通してください");
+        assert_eq!(srt, read("script_cues.srt"), "script_cues.srt が見本と違います。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直し、`npm test`（ui_rules）/ `python tools/test_py.py fxkit`（ease・trans・glitch・script_cues）も通してください");
     }
 
     #[test]

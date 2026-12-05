@@ -422,5 +422,5 @@ fn rules_fixture() {
         std::fs::write(&path, &text).unwrap();
     }
     let read = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-    assert_eq!(read, text, "ui_rules.json が今の式と違います（式を変えたなら AK_UPDATE_FIXTURES=1 で作り直し、npm test も通す）");
+    assert_eq!(read, text, "ui_rules.json が見本と違います。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直し、`npm test`（ui_rules）/ `python tools/test_py.py fxkit`（ease・trans・glitch・script_cues）も通してください");
 }

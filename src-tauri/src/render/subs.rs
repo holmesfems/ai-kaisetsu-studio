@@ -648,7 +648,7 @@ impl SubRenderer {
         }
         let (h, _) = self.call(&json!({"op": "fonts"}))?;
         let f = h.get("fonts").cloned().unwrap_or_else(|| json!([]));
-        let _ = std::fs::write(&p, serde_json::to_string(&json!({"sig": sig, "fonts": f}))?);
+        let _ = crate::settings::write_atomic(&p, serde_json::to_string(&json!({"sig": sig, "fonts": f}))?);
         *self.fonts.lock() = Some(f.clone());
         Ok(f)
     }

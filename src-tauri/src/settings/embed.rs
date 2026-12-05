@@ -11,7 +11,7 @@ pub fn engine_script() -> PathBuf {
     let p = dir.join("akfx_worker.py");
     let src = include_str!("../../../engine/akfx_worker.py");
     if std::fs::read_to_string(&p).map(|t| t != src).unwrap_or(true) {
-        let _ = std::fs::write(&p, src);
+        let _ = crate::settings::write_atomic(&p, src);
     }
     p
 }

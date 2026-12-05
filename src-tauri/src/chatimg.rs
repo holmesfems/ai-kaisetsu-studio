@@ -69,7 +69,7 @@ pub fn save_image(dir: &Path, data: &[u8], ext: &str) -> Result<PathBuf> {
     let seq = SEQ.fetch_add(1, Ordering::SeqCst);
     let name = format!("img-{}-{seq}.{ext}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
     let p = dir.join(name);
-    std::fs::write(&p, bytes)?;
+    crate::settings::write_atomic(&p, bytes)?;
     Ok(p)
 }
 
