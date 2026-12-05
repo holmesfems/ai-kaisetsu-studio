@@ -26,6 +26,7 @@ import type { MediaProbe } from "../gen/MediaProbe";
 import type { Scene } from "../gen/Scene";
 import type { SettingsPatch } from "../gen/SettingsPatch";
 import type { SeBankUpdate } from "../gen/SeBankUpdate";
+import type { SynthProgress } from "../gen/SynthProgress";
 import type { PlayReady } from "../gen/PlayReady";
 import type { Snapshot } from "../gen/Snapshot";
 import type { UiState } from "../gen/UiState";
@@ -76,6 +77,14 @@ export interface Commands {
   voice_layout_preview: { args: { script: Script; gap: number; blockGap: number }; ret: LayoutState };
   /** 1 行の音声を作る（台本に無い行は null）。解析は analysis・layout イベントでも届く */
   voice_synth: { args: { script: Script; lineId: string }; ret: Analysis | null };
+  /** 今の調整で声の無い行を、声の作成の仕事に一括で頼む（待たずに返る。進み具合はイベント synth_progress）。足した行の数。sp を付けるとその話者だけ（待っている分は入れ替え） */
+  voice_synth_all: { args: { script: Script; sp: string | null }; ret: number };
+  /** 再生位置の先の行を頼む（前の頼みは入れ替え。空ならやめる） */
+  voice_synth_ahead: { args: { script: Script; lineIds: string[] }; ret: void };
+  /** 一括作成の中止（作っている行は最後まで作る） */
+  voice_synth_cancel: { args: undefined; ret: void };
+  /** 声の作成の今の進み具合 */
+  voice_synth_progress: { args: undefined; ret: SynthProgress };
   /** 今の並びと解析の全部（回を開いた直後の取り直し） */
   voice_state: { args: undefined; ret: VoiceSnapshot };
   /** 解析から消す（辞書を変えたとき） */
@@ -169,6 +178,8 @@ export interface Events {
   layout: LayoutState;
   /** 声の解析の増えた・変わった分 */
   analysis: AnalysisUpdate;
+  /** 声の作成の仕事の進み具合（変わるたびに丸ごと） */
+  synth_progress: SynthProgress;
   toast: { text: string; kind?: "info" | "error"; ms?: number; /** 元の連鎖（ツールチップに出す） */ detail?: string };
   progress: Progress;
   cache: Record<string, never>;

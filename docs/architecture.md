@@ -143,6 +143,7 @@ core/                回のサービス（Core = 状態の持ち主と調停役�
   compose.rs         合成・コマ・静止画・先読み（core.rs:601-1029）
   proposals.rs       推敲案の採否（core.rs:1454-）
   voice.rs           声の解析と並びを持ち、変わったら refresh_voice で並べ直して配る（段 3）
+  synthjob.rs        声の作成の仕事（1 本ずつ・優先度つき: 試聴＞再生位置の先＞一括。中止・連続の失敗で停止・世代の確かめ。進み具合は synth_progress。MCP voice_synth もここ）
   marks.rs           モニターの印（studio/marks.json）
   guide.rs           攻略動画（guide.json）の読み書き・見張り・合成（draw_guide）・解析の実行
   guide_audio.rs     攻略動画の素材の音・効果音の作り直し
@@ -364,6 +365,7 @@ CLAUDE.md を「自動のチェックで捕まらない判断」だけに縮め�
 - 台本は回の `script/<名前>.yaml`（ブロックごと、行は `id`・`sp`・`start`・`text`・`memo`）。読み書き・古い `.md` からの移行は `script/`（書式 `format.rs`・読み書き `store.rs`）、推敲案の適用は `script/ops.rs`
 - 声のアクセントの手直し（`_voice.json`・`_voice_params.json`）は行の `id` が鍵。文や話者を直すと使われなくなる
 - 声は `voice/voice_server.py`（声の中継）を裏で動かし、`--engine` で選んだ声のエンジンで作る（`voice/relay.rs`。セリフの並び `VoiceItem` は `voice/layout.rs`）。**直したら Rust を作り直さないとアプリには反映されない**（埋め込み）
+- 音声の作成は Rust の `core/synthjob.rs` が持つ（画面の一括作成・試聴・再生しながらの作成・Claude の `voice_synth` は全部ここへ頼む。声の中継は `ThreadingHTTPServer` で、エンジンを叩く所だけ錠で 1 本。画面 `state/voice.ts` は頼むのと進み具合を見せるだけ）
 - 台本の自動保存は、Claude・voisona-accent・外のエディタの変更をファイルごとに見分けて上書きしない作り（`ui/src/logic/history.ts` の merge など）。ここを触るときは外の変更を黙って消さないこと
 
 ### 5. 回のフォルダとの関係

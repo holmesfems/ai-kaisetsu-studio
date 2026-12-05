@@ -5,7 +5,7 @@ import { freshWarnings, warningToast } from "../logic/warnings";
 import type { ChatMsg, Proposal, SeBank } from "../types";
 import { applyExternal } from "./history";
 import { receiveLayout, receiveScript, relayout } from "./script";
-import { loadSpeakersInfo } from "./voice";
+import { loadSpeakersInfo, onSynthProgress } from "./voice";
 import { applySnapshot, onOverrides, openProject, refreshScenes, replayPendingDocEdits } from "./project";
 import { loadMarks, receiveMarks } from "./marks";
 import { refreshSubCheck } from "./subs";
@@ -76,6 +76,9 @@ export async function init() {
   // 本体が作ったセリフの並びと声の解析（保存した台本・間隔・解析が変わるたびに届く）
   on("analysis", (u) => set((s) => ({ analysis: { ...s.analysis, ...u.entries } })));
   on("layout", receiveLayout);
+  // 声の作成の仕事の進み具合（一括作成の進み・止まった理由・作れなかった行）
+  on("synth_progress", onSynthProgress);
+  call("voice_synth_progress").then(onSynthProgress).catch((e) => toastError("声の作成の進み具合を読み込めませんでした", e));
   on("chat", (m) => set((s) => ({ chat: [...s.chat, m] })));
   // 届いた・取り消したの印が変わった（送ったばかりでまだ手元に無ければ足す）
   on("chat-update", (m) => set((s) => ({ chat: mergeChatUpdate(s.chat, m) })));

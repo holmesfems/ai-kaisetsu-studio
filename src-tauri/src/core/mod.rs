@@ -25,12 +25,14 @@ mod guide_audio;
 mod marks;
 mod overrides;
 mod proposals;
+mod synthjob;
 mod voice;
 mod watch;
 
 pub use overrides::{clean_overrides, merge_override, nest_flags, rec_window, window_box};
 pub use guide_audio::GuideAudio;
 pub use marks::{default_range, overlay_layer, MarkStore};
+pub use synthjob::{SynthJob, SynthProgress};
 pub use voice::VoiceState;
 
 pub struct PState {
@@ -74,6 +76,8 @@ pub struct Core {
     pub vstate: RwLock<VoiceState>,
     /// 並べ直し（`refresh_voice`）を 1 つずつにする。`st`・`vstate` より先に取り、持ったまま中継に問い合わせる
     voice_lock: Mutex<()>,
+    /// 声の作成の仕事（1 本ずつ・優先度つき。`core/synthjob.rs`）
+    pub(crate) synth: SynthJob,
     /// 声の中継が起きているか（起きる前の解析の失敗は知らせない）
     voice_up: AtomicBool,
     /// 声のエンジンを切り替えた直後（次の「声がまだ無い行」の知らせを、失敗ではなく案内にする）
@@ -142,6 +146,7 @@ impl Core {
             ui: RwLock::new(Default::default()),
             vstate: RwLock::new(VoiceState::default()),
             voice_lock: Mutex::new(()),
+            synth: SynthJob::new(),
             voice_up: AtomicBool::new(false),
             engine_switched: AtomicBool::new(false),
             export_issues: Mutex::new(None),
@@ -375,6 +380,7 @@ impl Core {
             *st = Some(PState { project, script, overrides, gui_clips });
             self.vstate.write().reset();
         }
+        self.synth_reset("回を切り替えたため、音声は作成しませんでした");
         self.voice_up.store(false, std::sync::atomic::Ordering::SeqCst);
         self.cache.clear();
         self.settings.update(|s| {

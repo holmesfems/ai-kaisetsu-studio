@@ -1,7 +1,7 @@
 //! Claude（MCP サーバー ak-studio-mcp）向けのローカル HTTP API。127.0.0.1 だけで待ち受け、合言葉（トークン）が要る。
 //! ポートとトークンは %USERPROFILE%\.ak-studio\session.json（settings::session_file）に書き、MCP サーバーと Mod がそれを読む。
 
-use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, OvReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, UiFocus};
+use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, OvReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, UiFocus, VoiceSynthReq};
 use super::error::{api_error, coded, no_project};
 use ak_proto::{ApiError, ErrorCode};
 use crate::core::Core;
@@ -83,6 +83,7 @@ pub async fn serve(core: Arc<Core>) {
         .route("/api/script", get(script))
         .route("/api/script/propose", post(propose))
         .route("/api/script/apply", post(apply))
+        .route("/api/voice/synth", post(voice_synth))
         .route("/api/clips", get(clips))
         .route("/api/clips/override", post(clip_override))
         .route("/api/clips/gui", post(gui_clips))
@@ -232,6 +233,13 @@ async fn apply(State(c): S, h: HeaderMap, Json(r): Json<ApplyReq>) -> Response {
         c.resolve_proposal(p.id, None, true)
     })
     .await
+}
+
+/// 声をまとめて作る。作るのは裏の仕事（`core/synthjob.rs`）で、ここは頼んで終わるのを待つだけ。
+/// 待つあいだ非同期の糸を塞がないよう、専用の糸（spawn_blocking）で待つ
+async fn voice_synth(State(c): S, h: HeaderMap, Json(r): Json<VoiceSynthReq>) -> Response {
+    guard!(c, h);
+    blocking(move || Ok(serde_json::to_value(c.voice_synth_request(&r)?)?)).await
 }
 
 async fn clips(State(c): S, h: HeaderMap, Query(q): Query<ClipsQ>) -> Response {

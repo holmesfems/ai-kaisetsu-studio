@@ -502,3 +502,43 @@ pub struct SubsSetReq {
     #[serde(default)]
     pub reason: String,
 }
+
+// ---------------------------------------------------------------- 声の作成（voice_synth）
+
+/// 声（音声）をまとめて作る（`voice_synth`）。作るのは AK Studio の裏の仕事で、この呼び出しは終わるまで（最大 `wait` 秒）待つ
+#[derive(Deserialize, Serialize, JsonSchema, Default)]
+pub struct VoiceSynthReq {
+    /// 作る行（script_read の通し番号 n か行の id の配列）。省くと、今の調整で声がまだ無い行を全部
+    #[serde(default)]
+    #[schemars(with = "Option<Vec<Value>>", extend("items" = {"type": ["integer", "string"]}))]
+    pub lines: Option<Vec<Value>>,
+    /// 待つ秒数（既定 120、最大 600）。終わらなければ state が running で返る
+    #[serde(default)]
+    pub wait: Option<u64>,
+}
+
+/// `voice_synth` の行ごとの結果
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct VoiceSynthLine {
+    /// 台本の通し番号
+    pub n: usize,
+    pub id: String,
+    /// 作れた行の音声の長さ（秒）
+    pub duration: Option<f64>,
+    /// 声のエンジンが読めなかった言葉
+    pub unread: Vec<String>,
+    /// 作れなかった行の理由
+    pub error: Option<String>,
+}
+
+/// `voice_synth` の返り
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct VoiceSynthResp {
+    /// done（頼んだ行は全部終わった）/ running（まだ作っている。もう一度呼んで待つ）/ stopped（止まった。呼び直さず、reason をユーザーに知らせる）
+    pub state: String,
+    /// stopped の理由
+    pub reason: Option<String>,
+    pub lines: Vec<VoiceSynthLine>,
+    /// まだ作れていない行の数
+    pub pending: usize,
+}

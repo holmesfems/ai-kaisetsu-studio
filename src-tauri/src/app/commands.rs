@@ -142,11 +142,40 @@ pub async fn voice_layout_preview(core: C<'_>, script: Script, gap: f64, block_g
     Ok(core.layout_preview(&script, gap, block_gap))
 }
 
-/// 1 行の音声を作る。画面の台本（保存前でもよい）の値で作り、解析に入れて `analysis`・`layout` で配る。台本に無い行は null
+/// 1 行の音声を作る（試聴。声の作成の仕事で最優先）。画面の台本（保存前でもよい）の値で作り、解析に入れて `analysis`・`layout` で配る。
+/// 作り終わるまで待つ。台本に無い行は null
 #[tauri::command]
 pub async fn voice_synth(core: C<'_>, script: Script, line_id: String) -> R<Option<Analysis>> {
     let c = core.inner().clone();
-    bg(move || c.synth_line(&script, &line_id)).await
+    bg(move || c.synth_preview(script, &line_id)).await
+}
+
+/// 今の調整で声の無い行を、声の作成の仕事に一括で頼む（待たずに返る。進み具合は `synth_progress`）。足した行の数を返す。
+/// sp を付けると、その話者の行だけ（話者の声を変えたための作り直し。その話者の待っている一括の頼みは入れ替える）
+#[tauri::command]
+pub async fn voice_synth_all(core: C<'_>, script: Script, sp: Option<String>) -> R<usize> {
+    let c = core.inner().clone();
+    bg(move || c.synth_all(script, sp.as_deref())).await
+}
+
+/// 再生位置の先の行を、声の作成の仕事に頼む（前に頼んだ「先の行」は入れ替える。空ならやめる）
+#[tauri::command]
+pub async fn voice_synth_ahead(core: C<'_>, script: Script, line_ids: Vec<String>) -> R<()> {
+    let c = core.inner().clone();
+    bg(move || c.synth_ahead(script, &line_ids)).await
+}
+
+/// 一括作成を中止する（今作っている行が終わったところで止まる）
+#[tauri::command]
+pub async fn voice_synth_cancel(core: C<'_>) -> R<()> {
+    core.synth_cancel();
+    Ok(())
+}
+
+/// 声の作成の今の進み具合（画面を開いた直後に取り直す）
+#[tauri::command]
+pub async fn voice_synth_progress(core: C<'_>) -> R<crate::core::SynthProgress> {
+    Ok(core.synth_progress())
 }
 
 /// 今のセリフの並びと声の解析の全部（回を開いた直後に、先に届いた知らせとの食い違いを直すために取り直す）
