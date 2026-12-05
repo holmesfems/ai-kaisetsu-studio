@@ -86,8 +86,8 @@ class Player {
   /** 待つ声の行か（声のエンジンが使えない・再生しながら作るのをあきらめた・この再生で作れなかった行は待たない） */
   private voiceWaitable = (lineId: string): boolean => {
     if (!get().voice?.ok) return false;
-    // 声を鳴らさない（トークのミュート）・一括作成の最中（再生しながらは作らない）は待たない
-    if (get().project?.doc.voice_muted || get().synthAllRun) return false;
+    // 声を鳴らさない（トークのミュート）は待たない（一括作成の最中でも、再生位置の先の行は先に作る）
+    if (get().project?.doc.voice_muted) return false;
     const k = playSynthSkips();
     return !k.gaveUp && !k.failed.has(lineId);
   };

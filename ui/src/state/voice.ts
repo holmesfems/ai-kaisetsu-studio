@@ -3,12 +3,13 @@ import { call } from "../io/api";
 import { voicedLines } from "../logic/voice";
 import { changedSpeakers, patchVoice, type SpeakerInfo, type SpeakerVoice } from "../logic/speakervoice";
 import { paramFields } from "../logic/voiceengine";
-import { MAX_FAILS_IN_ROW, runSynthAll, synthAllNotice, type SynthAllResult } from "../logic/synthall";
+import { applySynthProgress, SYNTH_UI0, type RunKind, type SynthUi } from "../logic/synthall";
 import { pickAheadLines } from "../logic/playsynth";
+import type { SynthProgress } from "../gen/SynthProgress";
 import type { Analysis } from "../types";
 import { editScript } from "./script";
 import { toast, toastError, useS } from "./store";
-import { errorMessage, toApiError } from "../logic/errors.ts";
+import { toApiError } from "../logic/errors.ts";
 
 const get = useS.getState;
 const set = useS.setState;
@@ -33,95 +34,111 @@ export async function synthLine(lineId: string): Promise<Analysis | null> {
   }
 }
 
+/** 画面から頼んだ一括作成の種類と、作り直した話者（通知の文を決める。進み具合が届いたときに使う） */
+let runKind: RunKind = null;
+const regenNames = new Set<string>();
+let synthUi: SynthUi = SYNTH_UI0;
+
 /**
- * まだ今の調整で作っていない行を全部作る（sp を渡すとその話者の行だけ）。終わったら（中止しても）結果を知らせる。
- * 作成中に呼んでも何もしない
+ * まだ今の調整で作っていない行を全部、Rust の声の作成の仕事に頼む（sp を渡すとその話者の行だけ）。
+ * 作る順・中止・連続の失敗で止める判断は Rust。進み具合と終わったときの知らせは synth_progress で届く（onSynthProgress）。
+ * 作成中に呼んでも二重には作らない（Rust が同じ行をまとめる）
  */
-export async function synthAll(sp?: string): Promise<SynthAllResult | null> {
+export async function synthAll(sp?: string): Promise<void> {
   const s = get();
-  if (!s.script || s.synthAllRun) return null;
-  // 今の調整で作った音声が無い行（並びの audio が付いていない行）
-  const fresh = new Set(get().layout.filter((it) => it.audio != null).map((it) => it.line_id));
-  const todo = voicedLines(s.script).map((x) => x.l)
-    .filter((l) => (sp == null || l.sp === sp) && !fresh.has(l.id));
-  const regen = sp != null; // 話者の声を変えたための作り直し（知らせは短く、作る行が無ければ黙る）
-  if (regen && !todo.length) return { total: 0, done: 0, failed: 0, stopped: null, left: 0 };
-  set({ synthAllRun: { i: 0, n: todo.length, stopping: false } });
+  if (!s.script || (sp == null && s.synthAllRun)) return;
+  if (sp == null) runKind = "all";
+  else {
+    if (runKind !== "all") runKind = "regen"; // 画面の一括作成が動いている間は、その知らせのまま
+    regenNames.add(sp);
+  }
   try {
-    const r = await runSynthAll(todo, (l) => synthLine(l.id), {
-      shouldStop: () => !!get().synthAllRun?.stopping,
-      onProgress: (i, n) => set((st) => ({ synthAllRun: { i, n, stopping: !!st.synthAllRun?.stopping } })),
-      onError: (l, e) => toastError(`行「${l.text.slice(0, 16)}…」の音声を作成できませんでした`, e),
-    });
-    const m = synthAllNotice(r);
-    if (!regen) toast(m.text, m.kind, r.stopped ? 9000 : undefined);
-    // 作り直しの中止は、続けて声を変えたため（すぐ作り直す）なので知らせない
-    else if (m.kind === "error") toast(m.text, m.kind, 9000);
-    else if (!r.stopped) toast(`${sp} の音声を作り直しました（${r.done} 行）`, "ok");
-    return r;
-  } finally {
-    set({ synthAllRun: null });
+    const n = await call("voice_synth_all", { script: s.script, sp: sp ?? null });
+    if (!get().synthAllRun) {
+      if (n === 0 && sp == null) toast("すべての音声を作成しました", "ok");
+      if (n === 0) forgetRunKind();
+    }
+  } catch (e) {
+    forgetRunKind();
+    toastError("音声の作成を始められませんでした", e);
   }
 }
 
-/** 「音声を一括作成」を中止する。今作っている行が終わったところで止まる */
+function forgetRunKind() {
+  runKind = null;
+  regenNames.clear();
+}
+
+/** 「音声を一括作成」を中止する。今作っている行が終わったところで止まる（止める判断は Rust） */
 export function stopSynthAll() {
   const r = get().synthAllRun;
-  if (r && !r.stopping) set({ synthAllRun: { ...r, stopping: true } });
+  if (!r || r.stopping) return;
+  set({ synthAllRun: { ...r, stopping: true } });
+  call("voice_synth_cancel").catch((e) => toastError("音声の作成を中止できませんでした", e));
+}
+
+/** Rust の声の作成の進み具合（synth_progress）を、画面の進み具合・通知・失敗の知らせにする */
+export function onSynthProgress(p: SynthProgress) {
+  const fx = applySynthProgress(synthUi, p, runKind, [...regenNames]);
+  if (!fx) return;
+  synthUi = fx.ui;
+  set({ synthAllRun: fx.run, playSynthN: fx.playN });
+  const sc = get().script;
+  const lines = new Map(sc ? voicedLines(sc).map((x) => [x.l.id, x.l.text] as const) : []);
+  for (const f of fx.failures) {
+    toastError(`行「${(lines.get(f.line_id) ?? "").slice(0, 16)}…」の音声を作成できませんでした`, f.error);
+  }
+  for (const id of fx.aheadFailed) playSynthFailed.add(id);
+  if (fx.notice) toast(fx.notice.text, fx.notice.kind, fx.notice.ms);
+  if (fx.ended) forgetRunKind();
+  if (fx.stoppedByErrors && get().playing && !playSynthGaveUp) {
+    playSynthGaveUp = true;
+    // 一括の通知で理由を出したときは重ねて出さない
+    if (!fx.notice) toast(`再生中の音声作成をやめました（${fx.stoppedByErrors}）`, "error", 9000);
+  }
+  if (fx.aheadFailed.length) pushAhead();
 }
 
 // ------------------------------------------------------------------ 再生しながら音声を作る（旧#52）
-let playSynthRun = false;
-/** この再生で作れなかった行（同じ行を繰り返し作らない） */
+/** この再生で作れなかった行（同じ行を繰り返し頼まない） */
 const playSynthFailed = new Set<string>();
-let playSynthFails = 0;
 let playSynthGaveUp = false;
+/** 最後に Rust へ頼んだ「先の行」（同じ並びなら頼み直さない） */
+let aheadKey = "";
 
 /** 再生で声を待つかの判断に使う（読むだけ）: この再生で作れなかった行・再生中の作成をあきらめたか */
 export function playSynthSkips(): { failed: ReadonlySet<string>; gaveUp: boolean } {
   return { failed: playSynthFailed, gaveUp: playSynthGaveUp };
 }
 
-/** 再生中、再生位置の行とこの先の未作成の行を、近い順に 1 行ずつ作る。止まったら次の行には進まない */
-async function runPlaySynth() {
-  if (playSynthRun) return;
-  playSynthRun = true;
-  try {
-    while (true) {
-      const s = get();
-      if (!s.playing || s.synthAllRun || !s.voice?.ok || !s.script || playSynthGaveUp) break;
-      const busy = new Set([...s.synthBusy, ...playSynthFailed]);
-      const ids = pickAheadLines(s.layout, s.script, s.t, busy);
-      if (!ids.length) break;
-      const id = ids[0];
-      set({ playSynthN: ids.length });
-      try {
-        if (!(await synthLine(id))) playSynthFailed.add(id);
-        playSynthFails = 0;
-      } catch (e) {
-        playSynthFailed.add(id);
-        if (++playSynthFails >= MAX_FAILS_IN_ROW) {
-          playSynthGaveUp = true;
-          toast(`再生中の音声作成をやめました（声のエンジンのエラーが続いたため）: ${errorMessage(e)}`, "error", 9000);
-        }
-      }
-    }
-  } finally {
-    playSynthRun = false;
-    set({ playSynthN: 0 });
-  }
+/**
+ * 再生中、再生位置の行とこの先の未作成の行を、近い順に Rust へ頼む（どの行を先に作るかの優先は Rust。
+ * 一括より先に作る）。止まったら頼みを空にする。続けて失敗して止まった（あきらめた）ら頼まない
+ */
+function pushAhead() {
+  const s = get();
+  const on = s.playing && !!s.voice?.ok && !!s.script && !playSynthGaveUp;
+  const ids = on ? pickAheadLines(s.layout, s.script!, s.t, new Set([...s.synthBusy, ...playSynthFailed])) : [];
+  const key = ids.join(",");
+  if (key === aheadKey) return;
+  aheadKey = key;
+  if (!s.script) return;
+  call("voice_synth_ahead", { script: s.script, lineIds: ids }).catch((e) => {
+    aheadKey = "";
+    toastError("再生しながらの音声作成を頼めませんでした", e);
+  });
 }
 
-// 再生が始まったら裏で作り始める。再生位置が進んだとき・並びが変わったときにも見直す（作成中は何もしない）
+// 再生が始まったら裏で作り始める。再生位置が進んだとき・並びが変わったときにも頼み直す
 useS.subscribe((st, prev) => {
   if (st.playing && !prev.playing) {
     playSynthFailed.clear();
-    playSynthFails = 0;
     playSynthGaveUp = false;
+    aheadKey = "";
   }
-  if (!st.playing || playSynthRun) return;
-  if (st.playing !== prev.playing || Math.floor(st.t) !== Math.floor(prev.t) || st.layout !== prev.layout || st.voice !== prev.voice || st.synthAllRun !== prev.synthAllRun) {
-    runPlaySynth();
+  if (!st.playing && !prev.playing) return;
+  if (st.playing !== prev.playing || Math.floor(st.t) !== Math.floor(prev.t) || st.layout !== prev.layout || st.voice !== prev.voice) {
+    pushAhead();
   }
 });
 
@@ -145,10 +162,6 @@ export async function loadSpeakersInfo() {
 export const REGEN_DELAY = 1500;
 let regenTimer: number | undefined;
 const regenSps = new Set<string>();
-/** 今の「一括作成」が、声を変えたための作り直しか（そうなら、また変えたときに止めてやり直す） */
-let regenRunning = false;
-/** 作り直しを止めたのが、続けて声を変えたためか（そうなら残りの話者も次の作り直しで作る。Esc の中止なら残さない） */
-let regenSuperseded = false;
 /** 回を開くたびに増やす（前の回の作り直しを続けない） */
 let regenGen = 0;
 
@@ -156,37 +169,17 @@ function scheduleRegen(sp: string) {
   regenSps.add(sp);
   clearTimeout(regenTimer);
   regenTimer = window.setTimeout(runRegen, REGEN_DELAY);
-  if (regenRunning) {
-    regenSuperseded = true;
-    stopSynthAll();
-  }
 }
 
+/** その話者の行を作り直す。続けて声を変えたときは、Rust がその話者の待っている頼みを入れ替える */
 async function runRegen() {
-  if (get().synthAllRun) {
-    // 自分で始めた一括作成は終わるのを待つ（作り直しの作成は scheduleRegen で止めてある）
-    regenTimer = window.setTimeout(runRegen, 500);
-    return;
-  }
   if (!get().voice?.ok) return; // 声のエンジンにつながったら、一括作成で作れる（行は「調整後の音声が未作成」になる）
   const sps = [...regenSps];
   regenSps.clear();
-  regenRunning = true;
-  regenSuperseded = false;
   const gen = regenGen;
-  try {
-    for (const [i, sp] of sps.entries()) {
-      if (gen !== regenGen) break; // 回が変わった
-      const r = await synthAll(sp);
-      if (r?.stopped) {
-        // 続けて声を変えたために止めたなら、まだ作り直していない話者を残す（すぐ次の作り直しで作る）
-        if (regenSuperseded && gen === regenGen) for (const x of sps.slice(i)) regenSps.add(x);
-        break;
-      }
-    }
-  } finally {
-    regenRunning = false;
-    regenSuperseded = false;
+  for (const sp of sps) {
+    if (gen !== regenGen) break; // 回が変わった
+    await synthAll(sp);
   }
 }
 
@@ -198,13 +191,12 @@ useS.subscribe((st, prev) => {
   for (const sp of changedSpeakers(a, b)) scheduleRegen(sp);
 });
 
-/** 回を開いた・切り替えたときは、前の回の作り直しの予定を捨て、作り直しの途中なら止める */
+/** 回を開いた・切り替えたときは、前の回の作り直しの予定を捨てる（作っている途中の分は、回を開いたときに Rust が捨てる） */
 export function clearRegen() {
   clearTimeout(regenTimer);
   regenTimer = undefined;
   regenSps.clear();
   regenGen++;
-  if (regenRunning) stopSynthAll();
 }
 
 /**
