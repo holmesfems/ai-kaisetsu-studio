@@ -432,7 +432,7 @@ impl ScriptStore {
         let d = self.dir.join("_backup").join(&self.session);
         (|| -> Result<()> {
             std::fs::create_dir_all(&d)?;
-            std::fs::write(d.join(file), content)?;
+            crate::settings::write_atomic(&d.join(file), content)?;
             Ok(())
         })()
         .with_context(|| format!("台本の控え（script/_backup/{}/{file}）を保存できませんでした", self.session))

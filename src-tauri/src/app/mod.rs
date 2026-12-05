@@ -7,6 +7,8 @@ pub mod dto;
 
 #[cfg(test)]
 mod rules_fixture;
+#[cfg(test)]
+mod atomic_write_check;
 
 #[cfg(test)]
 mod tests {

@@ -81,6 +81,6 @@ mod tests {
             std::fs::write(fixture("ease.json"), &text).unwrap();
         }
         let read = std::fs::read_to_string(fixture("ease.json")).unwrap().replace("\r\n", "\n");
-        assert_eq!(read, text);
+        assert_eq!(read, text, "ease.json が見本と違います。`AK_UPDATE_FIXTURES=1 cargo test -p ak-studio` で作り直し、`npm test`（ui_rules）/ `python tools/test_py.py fxkit`（ease・trans・glitch・script_cues）も通してください");
     }
 }
