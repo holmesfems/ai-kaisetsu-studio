@@ -4,25 +4,12 @@ AK Studio — 解説動画の台本・声・演出（fxkit / Python）・合成�
 構成と状態の持ち主は [docs/architecture.md](docs/architecture.md)、操作は [docs/usage.md](docs/usage.md)、台本の書式は [docs/script-format.md](docs/script-format.md)。
 非公開の kit（`fx-private/`）があるときは、まず `fx-private/README.md` を読む。
 
-## コマンド
-
-```
-npm run tauri dev                         # 開発
-npm run tauri build -- --no-bundle        # リリース → target\release\ak-studio.exe
-npm run test:all                          # 全部（npm test → npm run test:py → cargo test）
-node --test --test-name-pattern "名前" ui/test/merge.test.ts   # JS を絞る
-cargo test -p ak-studio rekey::           # Rust をモジュールで絞る
-python tools/test_py.py fxkit             # Python をフォルダで絞る
-```
-
-Python の準備は `python -m pip install -e fxkit --config-settings editable_mode=compat`（compat が要る）。
+テストは `npm run test:all`（JS だけなら `npm test`）。Python の準備は `python -m pip install -e fxkit --config-settings editable_mode=compat`（compat が要る）。
 
 ## コードを書くときの判断
 
-- 画面のロジックはコンポーネントではなく `ui/src/logic/*.ts` の純粋な関数に置き、`ui/test/` にテストを足す
 - `engine/`・`voice/`・`fxkit/` の Python は Rust に埋め込まれる。直したら Rust を作り直さないとアプリには反映されない
 - Rust の型（`#[derive(TS)]`）を変えたら `cargo test -p ak-studio -p ak-proto` で `ui/src/gen/` を作り直し、生成物もコミットする
-- 台本の自動保存（`ui/src/logic/history.ts` など）は、Claude・外のエディタの変更を黙って消さない作りにする
 - 失敗を黙らない: ワーカー・ffmpeg・声のエンジン・HTTP API の失敗は画面に出す。書き出しで飛ばしたものは警告に出す
 - 読めないファイルを既定値で上書きしない。退避して知らせる
 - 編集対象の回のフォルダはリポジトリの外。確かめるのは回の写しで、実際の回は書き換えない
