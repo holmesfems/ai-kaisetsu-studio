@@ -168,6 +168,7 @@ jobs:
         run: cargo test --locked -p ak-proto -p ak-studio -p ak-studio-mcp --lib --bin ak-studio-mcp
 
       - name: ts-rs の型生成物（ui/src/gen）が最新か確かめる
+        shell: bash
         run: |
           if ! git diff --exit-code ui/src/gen; then
             echo "::error::ui/src/gen が Rust の型と合っていません。cargo test -p ak-studio -p ak-proto で作り直し、生成物もコミットしてください"
