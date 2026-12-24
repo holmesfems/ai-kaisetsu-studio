@@ -90,7 +90,7 @@ impl Core {
         }
         if ov != ov0 || doc_changed {
             self.set_overrides_locked(Value::Object(ov)).map_err(|e| {
-                let done = if doc_changed { "差し込んだ録画は付け替えましたが、" } else { "" };
+                let done = if doc_changed { "差し込んだ録画は書き換えましたが、" } else { "" };
                 e.context(format!("{done}演出の調整（studio_overrides.json）を保存できませんでした"))
             })?;
         }
