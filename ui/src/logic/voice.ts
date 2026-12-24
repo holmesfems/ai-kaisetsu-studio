@@ -101,25 +101,28 @@ export function cueDrift(layout: VoiceItem[], cues: { start: number }[], tol = 0
   return { max, offs, nLines: items.length, nCues: cues.length, ok: offs.length === 0 && items.length === cues.length };
 }
 
-/** 指定した行から後ろを、間隔どおりに並べ直す（id を省くと全体）。durs は行の id → 長さ（秒） */
-export function relayoutFrom(s: Script, durs: ReadonlyMap<string, number>, gap: number, blockGap: number, id?: string) {
-  const arr = voicedLines(s);
-  // 長さは Rust の並び（VoiceItem.dur）から。並びに無い行は見積もり（Rust の est_dur が元。同じ式）
-  const estDur = (l: Line) => Math.max(0.8, ttsText(l.text).length * 0.13);
-  const durOf = (l: Line) => durs.get(l.id) ?? estDur(l);
-  const gapBefore = (x: Placed, idx: number) => (idx === 0 ? 0 : x.first ? blockGap : gap);
-  const idx = id ? arr.findIndex((x) => x.l.id === id) : 0;
-  if (idx < 0) return;
-  let t = idx === 0 ? 0 : (arr[idx - 1].l.start ?? 0) + durOf(arr[idx - 1].l) + gapBefore(arr[idx], idx);
-  for (let n = idx; n < arr.length; n++) {
-    if (n > idx) t += gapBefore(arr[n], n);
-    arr[n].l.start = r3(t);
-    t += durOf(arr[n].l);
+/**
+ * 「詰め直す」: 全部の行の開始秒の固定（start）を外す。並びは間隔（gap_before・gap・blockGap）と声の長さで決まる。
+ * 外した行の数を返す。editScript の中で呼ぶ
+ */
+export function clearStarts(s: Script): number {
+  let n = 0;
+  for (const b of s.blocks) {
+    for (const l of b.lines) {
+      if (l.start == null) continue;
+      l.start = null;
+      n++;
+    }
   }
+  return n;
 }
 
-/** トラックでドラッグした行を、その時刻に置き、台本の順番もそこへ移す */
-export function moveLineTo(s: Script, lineId: string, t: number) {
+/**
+ * トラックでドラッグした行を、その時刻に置き、台本の順番もそこへ移す。
+ * 置き場所は画面に出ている並び（starts: 行の id → 開始）で探す。前後の順番が変わらないドラッグでは、行を動かさない
+ * （ブロックをまたがせない）
+ */
+export function moveLineTo(s: Script, lineId: string, t: number, starts: ReadonlyMap<string, number>) {
   const find = (id: string) => {
     for (const b of s.blocks) {
       const i = b.lines.findIndex((l) => l.id === id);
@@ -129,14 +132,24 @@ export function moveLineTo(s: Script, lineId: string, t: number) {
   };
   const f = find(lineId);
   if (!f) return;
+  const order = voicedLines(s);
+  const at = order.findIndex((x) => x.l.id === lineId);
+  const prev = at > 0 ? order[at - 1] : null;
   const [l] = f.b.lines.splice(f.i, 1);
   l.start = r3(Math.max(0, t));
   let after: Placed | null = null;
   const all = voicedLines(s);
-  for (const x of all) if (x.l.start != null && x.l.start <= l.start!) after = x;
+  for (const x of all) {
+    const v = starts.get(x.l.id);
+    if (v != null && v <= l.start!) after = x;
+  }
+  if (at >= 0 && (after?.l.id ?? null) === (prev?.l.id ?? null)) {
+    f.b.lines.splice(f.i, 0, l);
+    return;
+  }
   const anchor = after || all[0];
   if (!anchor) {
-    (s.blocks[0] || f.b).lines.push(l);
+    f.b.lines.splice(f.i, 0, l);
     return;
   }
   const g = find(anchor.l.id)!;

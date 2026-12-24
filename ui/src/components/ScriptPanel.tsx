@@ -5,7 +5,7 @@ import { editDoc, editScript, redo, relayout, sendChat, stopSynthAll, synthAll, 
 import { lineKeyAction } from "../logic/linekeys";
 import { player } from "../io/player";
 import type { Block, Line } from "../types";
-import { dropStaleAdj, findLine, nid, paramsOf, relayoutFrom, staleAdj, ttsKeyText, voiceOf } from "../logic/voice";
+import { dropStaleAdj, findLine, nid, paramsOf, clearStarts, staleAdj, ttsKeyText, voiceOf, voicedLines } from "../logic/voice";
 import { SPEAKERS, spClass, tc } from "../logic/util";
 import AccentEditor from "./AccentEditor";
 import ImportScriptDialog from "./ImportScriptDialog";
@@ -17,7 +17,7 @@ function autosize(ta: HTMLTextAreaElement | null) {
   ta.style.height = ta.scrollHeight + "px";
 }
 
-const LineRow = React.memo(function LineRow({ l, b, n, speakers }: { l: Line; b: Block; n: number; speakers: string[] }) {
+const LineRow = React.memo(function LineRow({ l, b, n, speakers, defGap }: { l: Line; b: Block; n: number; speakers: string[]; defGap: number }) {
   const sel = useS((s) => s.selLines.includes(l.id));
   const active = useS((s) => s.selection?.kind === "line" && s.selection.id === l.id);
   const item = useS((s) => s.layout.find((x) => x.line_id === l.id));
@@ -206,6 +206,7 @@ const LineRow = React.memo(function LineRow({ l, b, n, speakers }: { l: Line; b:
       <div className="meta">
         {item && <span>{tc(item.start)}</span>}
         {item && <span>{item.dur.toFixed(2)}s</span>}
+        {voiced && <GapField l={l} def={defGap} />}
         {voiced && !a && <span className="warn">音声なし</span>}
         {a && !fresh && <span className="warn">調整後の音声が未作成</span>}
         {edited && <span style={{ color: "var(--caution)" }}>調整あり</span>}
@@ -248,6 +249,52 @@ const LineRow = React.memo(function LineRow({ l, b, n, speakers }: { l: Line; b:
     </div>
   );
 });
+
+/**
+ * 行の「前の間」（gap_before）の欄。空なら既定（全体の間隔。placeholder に秒を出す）、書いてあれば目立たせる。
+ * 打っている途中（"1." など）で書き換わらないよう、欄を離れたときか Enter で入れる
+ */
+function GapField({ l, def }: { l: Line; def: number }) {
+  const fixed = l.start != null;
+  const set = l.gap_before != null;
+  const commit = (el: HTMLInputElement) => {
+    // 数として読めない入力は、今の値に戻す
+    if (el.validity.badInput) {
+      el.value = String(l.gap_before ?? "");
+      return;
+    }
+    const v = el.value.trim() === "" ? undefined : Math.round(Math.max(0, Number(el.value)) * 1000) / 1000;
+    el.value = String(v ?? "");
+    if (v === l.gap_before) return;
+    editScript((s) => {
+      const f = findLine(s, l.id);
+      if (!f) return;
+      if (v === undefined) delete f.l.gap_before;
+      else f.l.gap_before = v;
+    });
+  };
+  return (
+    <label
+      className={`gapb ${set ? "set" : ""}`}
+      title={fixed ? "開始秒が固定されているので効きません。「詰め直す」で固定を外せます" : "この行の前の間（秒）。空にすると全体の間隔に戻ります"}
+    >
+      前の間
+      <input
+        key={l.gap_before ?? ""}
+        type="number"
+        step={0.1}
+        min={0}
+        disabled={fixed}
+        defaultValue={l.gap_before ?? ""}
+        placeholder={String(def)}
+        onBlur={(e) => commit(e.currentTarget)}
+        onKeyDown={(e) => { if (e.key === "Enter") commit(e.currentTarget); }}
+      />
+      秒
+      {fixed && set && <span className="warn">（固定中は無効）</span>}
+    </label>
+  );
+}
 
 /**
  * ブロックの末尾: 「＋ 行」などのボタンの列（children）と、ブロックのメモ（YAML の notes。Claude 向けの演出の参考。読み上げない）。
@@ -321,6 +368,13 @@ export default function ScriptPanel() {
     () => [...new Set([...SPEAKERS, ...(script?.blocks.flatMap((b) => b.lines.map((l) => l.sp)) ?? [])])],
     [script],
   );
+  // 各行の前の間の既定（最初の読み上げる行 0、ブロックの頭 block_gap、ほかは gap。Rust の layout と同じ）
+  const gap = project?.doc.gap ?? 0;
+  const blockGap = project?.doc.block_gap ?? 0;
+  const defGaps = useMemo(
+    () => new Map(script ? voicedLines(script).map((x, i) => [x.l.id, i === 0 ? 0 : x.first ? blockGap : gap]) : []),
+    [script, gap, blockGap],
+  );
   if (!project) return null;
   if (!script) {
     return (
@@ -370,13 +424,16 @@ export default function ScriptPanel() {
         </button>
         <span className="grow" />
         <span className="dim" style={{ fontSize: 12 }}>間隔</span>
-        <input type="number" step={0.05} min={0} value={doc.gap} onChange={(e) => editDoc((d) => { d.gap = Math.max(0, Number(e.target.value)); d.gaps_inferred = true; })} style={{ width: 56 }} title="セリフの間隔（秒）。開始時刻のない行の配置と「詰め直す」に使います" />
-        <input type="number" step={0.1} min={0} value={doc.block_gap} onChange={(e) => editDoc((d) => { d.block_gap = Math.max(0, Number(e.target.value)); d.gaps_inferred = true; })} style={{ width: 56 }} title="ブロックの間隔（秒）。開始時刻のない行の配置と「詰め直す」に使います" />
+        <input type="number" step={0.05} min={0} value={doc.gap} onChange={(e) => editDoc((d) => { d.gap = Math.max(0, Number(e.target.value)); d.gaps_inferred = true; })} style={{ width: 56 }} title="セリフの間隔（秒）。開始秒が固定されていない行の配置に使います" />
+        <input type="number" step={0.1} min={0} value={doc.block_gap} onChange={(e) => editDoc((d) => { d.block_gap = Math.max(0, Number(e.target.value)); d.gaps_inferred = true; })} style={{ width: 56 }} title="ブロックの間隔（秒）。開始秒が固定されていない行の配置に使います" />
         <button
-          title="台本の先頭から間隔どおりに並べ直します"
+          title="全部の行の開始秒の固定を外して、間隔と声の長さに合わせて並べ直します"
           onClick={() => {
-            const st = useS.getState();
-            editScript((s) => relayoutFrom(s, new Map(st.layout.map((it) => [it.line_id, it.dur])), doc.gap, doc.block_gap));
+            if (!script.blocks.some((b) => b.lines.some((l) => l.start != null))) {
+              toast("開始秒が固定された行はありません", "info");
+              return;
+            }
+            editScript((s) => { clearStarts(s); });
           }}
         >
           詰め直す
@@ -420,7 +477,7 @@ export default function ScriptPanel() {
             </div>
             {b.lines.map((l) => {
               n++;
-              return <LineRow key={l.id} l={l} b={b} n={n} speakers={speakers} />;
+              return <LineRow key={l.id} l={l} b={b} n={n} speakers={speakers} defGap={defGaps.get(l.id) ?? gap} />;
             })}
             <BlockFoot bi={bi} notes={b.notes}>
               <button

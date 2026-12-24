@@ -583,6 +583,25 @@ input[type="checkbox"] {
 .ln .meta .warn {
   color: var(--warn);
 }
+.ln .meta .gapb {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.ln .meta .gapb input {
+  width: 52px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 11px;
+}
+.ln .meta .gapb.set,
+.ln .meta .gapb.set input {
+  color: var(--accent);
+  font-weight: 700;
+}
+.ln .meta .gapb input:disabled {
+  opacity: 0.45;
+}
 textarea.notes {
   display: block;
   width: calc(100% - 48px);

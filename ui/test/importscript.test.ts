@@ -12,7 +12,7 @@ const mkSrc = (): any => ({
       lines: [
         { id: "s1", sp: "トーク1", text: "こんにちは", start: 1, memo: "メモ1" },
         { id: "s2", sp: "トーク2", text: "どうも", start: 2 },
-        { id: "s3", sp: "トーク1", text: "では", start: 3, memo: "メモ3" },
+        { id: "s3", sp: "トーク1", text: "では", start: 3, gap_before: 1.5, memo: "メモ3" },
       ],
     },
     { id: "sb2", file: "b.yaml", title: "締め", notes: "", lines: [{ id: "s4", sp: "トーク2", text: "さよなら", start: null }] },
@@ -40,6 +40,8 @@ test("選んだ行だけが末尾に足され、並びは元のまま・start �
   assert.equal(b.title, "序論");
   assert.deepEqual(b.lines.map((l: any) => l.text), ["こんにちは", "では"]);
   assert.ok(b.lines.every((l: any) => l.start === null));
+  // 前の間は写す（指定の無い行には付けない）
+  assert.deepEqual(dst.blocks.flatMap((x: any) => x.lines).filter((l: any) => "gap_before" in l).map((l: any) => [l.text, l.gap_before]), [["では", 1.5]]);
   assert.equal(r.added, 2);
 });
 
