@@ -254,7 +254,14 @@ pub fn set(core: &Core, req: &GapsSetReq) -> Result<Value> {
         if applied.gaps_changed {
             let wrote = core.update_doc_and_overrides(&root, |_, d, _| {
                 prev = Some((d.gap, d.block_gap, d.gaps_inferred));
-                (d.gap, d.block_gap, d.gaps_inferred) = (doc.gap, doc.block_gap, true);
+                // 渡されていない方は、読んだあとに画面が変えたかもしれないので触らない
+                if req.gap.is_some() {
+                    d.gap = doc.gap;
+                }
+                if req.block_gap.is_some() {
+                    d.block_gap = doc.block_gap;
+                }
+                d.gaps_inferred = true;
                 Ok(())
             });
             if let Err(e) = wrote {

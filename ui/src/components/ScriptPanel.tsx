@@ -5,7 +5,7 @@ import { editDoc, editScript, redo, relayout, sendChat, stopSynthAll, synthAll, 
 import { lineKeyAction } from "../logic/linekeys";
 import { player } from "../io/player";
 import type { Block, Line } from "../types";
-import { dropStaleAdj, findLine, nid, paramsOf, clearStarts, staleAdj, ttsKeyText, voiceOf, voicedLines } from "../logic/voice";
+import { carryGap, dropStaleAdj, findLine, nid, paramsOf, clearStarts, staleAdj, ttsKeyText, voiceOf, voicedLines } from "../logic/voice";
 import { SPEAKERS, spClass, tc } from "../logic/util";
 import AccentEditor from "./AccentEditor";
 import ImportScriptDialog from "./ImportScriptDialog";
@@ -85,6 +85,7 @@ const LineRow = React.memo(function LineRow({ l, b, n, speakers, defGap }: { l: 
         f.l.text = head;
         const sp = SPEAKERS[(SPEAKERS.indexOf(l.sp) + 1) % SPEAKERS.length] || l.sp;
         f.b.lines.splice(f.i + 1, 0, { id, sp: tail ? l.sp : sp, text: tail, start: null }); // メモは頭の行に残す
+        carryGap(f.l, f.b.lines[f.i + 1]);
       }, "own");
       setTimeout(() => {
         const el = document.querySelector<HTMLTextAreaElement>(`[data-line="${id}"] textarea`);
@@ -101,6 +102,7 @@ const LineRow = React.memo(function LineRow({ l, b, n, speakers, defGap }: { l: 
       editScript((s2) => {
         const g = findLine(s2, l.id)!;
         const p = g.b.lines[g.i - 1];
+        carryGap(p, g.l, true);
         p.text += g.l.text;
         const memo = [p.memo, g.l.memo].filter(Boolean).join("\n");
         if (memo) p.memo = memo;

@@ -102,6 +102,18 @@ export function cueDrift(layout: VoiceItem[], cues: { start: number }[], tol = 0
 }
 
 /**
+ * 行の分割・結合で、前の間を読み上げる方の行に付ける（空の行に残すと効かず、黙って間が消えるため）。
+ * head の文が空で tail を読み上げるときだけ移す。分割では head → tail、結合（toHead。文をつなぐ前に呼ぶ）では tail → head
+ */
+export function carryGap(head: Line, tail: Line, toHead = false) {
+  if (ttsKeyText(head.text) || !ttsKeyText(tail.text)) return;
+  const [from, to] = toHead ? [tail, head] : [head, tail];
+  if (from.gap_before == null) return;
+  to.gap_before = from.gap_before;
+  delete from.gap_before;
+}
+
+/**
  * 「詰め直す」: 全部の行の開始秒の固定（start）を外す。並びは間隔（gap_before・gap・blockGap）と声の長さで決まる。
  * 外した行の数を返す。editScript の中で呼ぶ
  */

@@ -2,7 +2,7 @@
 // セリフの並べ方・間隔の見積もり・実際の回の確かめは Rust に移した（src-tauri/src/voice/layout.rs の #[cfg(test)]）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clearStarts, cueDrift, moveLineTo, voicedLines } from "../src/logic/voice.ts";
+import { carryGap, clearStarts, cueDrift, moveLineTo, voicedLines } from "../src/logic/voice.ts";
 import type { Block, Line, Script } from "../src/types.ts";
 
 let uid = 0;
@@ -52,6 +52,19 @@ test("開始秒のある行と無い行が混じっていても、並びの位�
   const e = make([1, null, null, null, null]);
   moveLineTo(e.s, e.id("a3"), 0.2, e.shown);
   assert.deepEqual(ids(e.s), [["a3", "a1", "a2"], ["b1", "b2"]]);
+});
+
+test("行頭での分割・空の行への結合でも、前の間は読み上げる行に付く", () => {
+  const [head, tail] = [{ ...L("", null), gap_before: 6 }, L("a", null)];
+  carryGap(head, tail);
+  assert.deepEqual([head.gap_before, tail.gap_before], [undefined, 6]);
+  carryGap(head, tail, true);
+  assert.deepEqual([head.gap_before, tail.gap_before], [6, undefined]);
+  // 途中での分割・文のある行どうしの結合では、頭の行の間のまま
+  const [p, q] = [{ ...L("a", null), gap_before: 1 }, { ...L("b", null), gap_before: 2 }];
+  carryGap(p, q);
+  carryGap(p, q, true);
+  assert.deepEqual([p.gap_before, q.gap_before], [1, 2]);
 });
 
 test("cue とのずれ", () => {
