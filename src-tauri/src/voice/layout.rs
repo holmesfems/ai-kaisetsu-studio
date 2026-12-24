@@ -200,7 +200,7 @@ pub fn gap_actuals(items: &[VoiceItem]) -> HashMap<String, f64> {
     items
         .iter()
         .map(|it| {
-            let g = r3(it.start - prev_end);
+            let g = r3(it.start - prev_end) + 0.0; // -0.0 を 0.0 に
             prev_end = it.start + it.dur;
             (it.line_id.clone(), g)
         })

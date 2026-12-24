@@ -30,7 +30,7 @@ pub struct Applied {
 
 /// 秒の指定（0 以上の有限の数）。小数 3 桁に丸める
 fn seconds(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|x| x.is_finite() && *x >= 0.0).map(r3)
+    v.as_f64().filter(|x| *x >= 0.0).map(r3).filter(|x| x.is_finite())
 }
 
 fn line_mut<'a>(s: &'a mut Script, id: &str) -> Option<&'a mut Line> {
