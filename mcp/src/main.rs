@@ -40,7 +40,7 @@ const INSTRUCTIONS: &str = r#"AK Studio（解説動画の編集アプリ）と�
   行は id で指す。直しても id は変わらない。声のアクセント・抑揚の手直し（_voice.json・_voice_params.json）は行の id が鍵で、
   文や話者を直すと使われなくなる（script_read の adjusted は、今の文で手直しが効いている行）。ファイルを直接編集するより script_propose を使うこと。
 - 行の間（章の頭や見せ場のあとの「間」）: gaps_set で行の前の間（秒。null で既定に戻す）と全体の gap / block_gap を直す。script_read の gap_before は指定した間、gap_actual は実際の間。開始秒（start）が固定された行には効かない。
-  間を変えると演出の cue とずれるので、返りの cues を見る（export talk を書き出すと演出が新しい時刻を読む）。
+  間を変えると演出の cue とずれるので、返りの cues を見る（export talk を書き出すと演出が新しい時刻を読み、差し込んだ録画も cue のずれのぶん動く）。
 - 素材（立ち絵・録画・BGM・画像）: media_list / media_add / media_update / media_remove で、AK Studio の素材トラックに置く。
   **立ち絵や録画を演出のコード（fx/*.py）に描き込まないこと**（演出のコードは、テロップ・図・表などのデータ演出だけ）。
   立ち絵は image のトラック（「立ち絵」）、録画は RecWindow の窓に入れるなら media_add の nest にその RecWindow のクリップのキー。
@@ -81,7 +81,8 @@ const INSTRUCTIONS: &str = r#"AK Studio（解説動画の編集アプリ）と�
 - 声（音声）: voice_synth で、声の無い行（lines で絞れる）を AK Studio の裏の仕事で作らせて待つ。state が running ならもう一度呼んで待つ。
   **stopped なら呼び直さず、reason（声のエンジンのエラーが続いた・中止など）をユーザーに知らせる**。行ごとの error・unread（読めなかった言葉）も見る。
 - アクセント・読みの直しは voisona-accent スキル。
-- 書き出し（export）は時間がかかるので、ユーザーに頼まれたときだけ。"#;
+- 書き出し（export）は時間がかかるので、ユーザーに頼まれたときだけ。export talk は差し込んだ録画を動かすので、返りの media_shift と warnings を伝える
+  （ユーザーや自分が先に録画を新しい時刻へ手で合わせたときは shift_media: false）。"#;
 
 /// 非公開の `presets/mcp_context.md`（題材に固有の補足。`mcp/build.rs` が埋め込む。無ければ空。旧#184）
 const CONTEXT: &str = include_str!(concat!(env!("OUT_DIR"), "/mcp_context.txt"));
@@ -257,7 +258,7 @@ fn tools() -> Value {
          "inputSchema": input_schema::<ReplyReq>()},
         {"name": "ui_focus", "description": "AK Studio の画面を動かす（再生位置・クリップや行の選択）",
          "inputSchema": input_schema::<UiFocus>()},
-        {"name": "export", "description": "書き出し。talk=台本から files/script.srt と files/talk/、mov=演出の透過 .mov（仮表示つき）、mov_clean=本番用、se=効果音、mp4=完成版、preview_mp4=確認用の小さい mp4、rec_track=RecWindow に差し込んだ録画だけを黒の 1920x1080 に置いた録画トラック（studio/export/material_track.mp4。0 秒始まり・演出と同じ長さ。Premiere で演出の下に敷く）、subs_mov=字幕だけの透過 .mov（＋ .srt）、subs_srt=字幕の .srt（手で入れた改行・字幕だけの書き換えも反映）、mix=声＋効果音＋BGM（攻略動画の回は素材の音も）の wav、guide_audio=攻略動画の素材の音だけの wav（studio/export/<回>_guide_audio.wav。範囲 from・to で切り出す。音量は掛けない。攻略動画の回だけ）。攻略動画の回の mp4・mix は、攻略動画の終わりまで・60 fps で素材の音と効果音を混ぜる",
+        {"name": "export", "description": "書き出し。talk=台本から files/script.srt と files/talk/（cue の時刻がずれたぶん、RecWindow に差し込んだ録画も動かし、結果を media_shift と warnings で返す。先に手で合わせた回は shift_media: false）、mov=演出の透過 .mov（仮表示つき）、mov_clean=本番用、se=効果音、mp4=完成版、preview_mp4=確認用の小さい mp4、rec_track=RecWindow に差し込んだ録画だけを黒の 1920x1080 に置いた録画トラック（studio/export/material_track.mp4。0 秒始まり・演出と同じ長さ。Premiere で演出の下に敷く）、subs_mov=字幕だけの透過 .mov（＋ .srt）、subs_srt=字幕の .srt（手で入れた改行・字幕だけの書き換えも反映）、mix=声＋効果音＋BGM（攻略動画の回は素材の音も）の wav、guide_audio=攻略動画の素材の音だけの wav（studio/export/<回>_guide_audio.wav。範囲 from・to で切り出す。音量は掛けない。攻略動画の回だけ）。攻略動画の回の mp4・mix は、攻略動画の終わりまで・60 fps で素材の音と効果音を混ぜる",
          "inputSchema": input_schema::<ExportReq>()}
     ])
 }
@@ -690,7 +691,7 @@ mod tests {
             ("render_sheet", &["cues", "subs", "ts"], &[]),
             ("reply", &["attachments", "status", "text"], &[]),
             ("ui_focus", &["clip", "line", "scene", "t"], &[]),
-            ("export", &["from", "kind", "to"], &["kind"]),
+            ("export", &["from", "kind", "shift_media", "to"], &["kind"]),
             ("guide_update", &["formation", "ops", "reason", "subs"], &["reason"]),
             ("guide_still", &["crop", "frame", "grid", "op", "scale", "t", "t_out"], &[]),
             ("guide_coords", &["part", "points", "to"], &["part", "points"]),
