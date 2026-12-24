@@ -14,6 +14,7 @@ test('ak-studio のツール', () => {
   assert.equal(d({ tool: 'mcp__ak-studio__script_read' }), '台本を読んでいます')
   assert.equal(d({ tool: 'mcp__ak-studio__media_add' }), '素材を置いています')
   assert.equal(d({ tool: 'mcp__ak-studio__se_set' }), '効果音を見ています')
+  assert.equal(d({ tool: 'mcp__ak-studio__gaps_set' }), '行の間を直しています')
   assert.equal(d({ tool: 'mcp__ak-studio__ui_focus' }), 'AK Studio を操作しています')
   assert.equal(d({ tool: 'mcp__ak-studio__reply', status: '数字を確認中' }), '数字を確認中')
   assert.equal(d({ tool: 'mcp__ak-studio__reply', text: 'できました' }), null)
