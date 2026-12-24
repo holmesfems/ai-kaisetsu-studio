@@ -41,6 +41,14 @@ Ctrl+ホイール・タッチパッドのピンチでもズーム）。
   - 付け替えに失敗したときはエラーの知らせを出す（script.srt はもう新しいので、やり直さない。キーは手で直す）
   - 前の `script.srt` が読めない（UTF-8 でない・cue 番号が順でないなど）ときと、AK Studio の外（split_talk.py など）で
     `script.srt` を書き換えたときは付け替えない。演出は `script_cues.json` を読むので、srt だけ書き換えても演出には効かない
+- **録画の追従**: 間や声の長さが変わって「台本 → 演出の入力」を書き出すと、前の `script_cues.json` と新しい表の差のぶん、
+  RecWindow に差し込んだ録画（`nests` の素材）も動かす。素材ごとに、始まりが入っている cue（窓の cue より前にはしない）の
+  開始のずれと同じ秒数だけ動く。長さ・使う所は変えない。立ち絵・BGM・背景などのふつうのトラックは動かさない
+  - 書き換える直前に `project_<日時>.json` を保存し、動かした本数を警告に出す。同じ並びで書き出し直しても二重には動かない
+  - 対応する cue が無い録画・0 秒で止めた録画・切り替えでつながった 2 つが違う秒数だけ動いた所は、警告に出す
+  - 前の `script_cues.json` が無い・読めないときは動かさずに警告する
+  - 録画を先に手で新しい時刻へ合わせた回は、MCP の `export` に `shift_media: false` を付けて書き出す
+    （画面の書き出しはいつも動かすので、戻すときは控えから写す）
 - コマのキャッシュの鍵は「そのコマに出ているクリップの中身の指紋＋微調整」。1 つ直しても、ほかの場面のキャッシュはそのまま
 - `fx/*.py`・`files/script.srt`・`files/script_cues.json`・`sync_points.json` が書き換わると自動で読み直す（Claude がコードを直したときも）
 
@@ -79,7 +87,7 @@ Noto Sans JP 900・54px・白・縁 6px の青・最後の行の下 y=1060・行
 
 | 書き出し | 出力 |
 |---|---|
-| 台本 → 演出の入力 | `files/script.srt`（[話者] つき。Premiere 用）、`files/script_cues.json`（演出の fxkit が読む cue の表）と `files/talk/<話者>/<番号>.wav/.txt`、`voice_out/`（フル WAV・話者別）。cue 番号がずれたら警告。台本の声の開始と script.srt の cue の時刻が 0.05 秒より食い違うと、トップバーとタイムラインの CUE 行に警告が出て、そこからも書き出せる |
+| 台本 → 演出の入力 | `files/script.srt`（[話者] つき。Premiere 用）、`files/script_cues.json`（演出の fxkit が読む cue の表）と `files/talk/<話者>/<番号>.wav/.txt`、`voice_out/`（フル WAV・話者別）。cue 番号がずれたら警告。cue の時刻がずれたぶん、差し込んだ録画も動かす。台本の声の開始と script.srt の cue の時刻が 0.05 秒より食い違うと、トップバーとタイムラインの CUE 行に警告が出て、そこからも書き出せる |
 | 効果音 | `fx/out/<名前>_se.wav` ＋ `se_stems/`（微調整のずらし・効果音の設定の音と音量も反映） |
 | 演出 .mov | `fx/out/<名前>.mov`（確認用）／`<名前>_clean.mov`（本番用）。0 秒始まりの透過 qtrle。区間だけなら `_<開始>-<終わり>s` つき |
 | 確認用・完成版 mp4 | `studio/export/`。背景・録画・立ち絵・演出・字幕・声・効果音・BGM（NVENC があれば使う） |
@@ -154,7 +162,7 @@ Claude には、印ごとの座標・区間・下にある演出クリップ／�
 | `src-tauri/src/render/cache.rs` | 演出のコマのキャッシュ（LZ4、鍵はクリップの指紋） |
 | `src-tauri/src/render/media.rs` | 動画（ffmpeg で縮めて読み、JPEG で覚える）・画像・合成 |
 | `src-tauri/src/render/subs.rs` | 字幕（見た目の重ね方・字幕だけのワーカー・字幕の絵のキャッシュ） |
-| `src-tauri/src/export/` | 書き出し（台本 → 演出の入力 `talk.rs`・映像 `video.rs`・音声 `audio.rs`・字幕 `subs.rs`） |
+| `src-tauri/src/export/` | 書き出し（台本 → 演出の入力 `talk.rs`・録画の追従 `follow.rs`・映像 `video.rs`・音声 `audio.rs`・字幕 `subs.rs`） |
 | `src-tauri/src/sebank.rs` | 効果音の設定（`fx/se/bank.json` の読み書き・候補の試聴の音） |
 | `src-tauri/src/script/` | 台本（YAML）の読み書き・古い `.md` の移行・推敲案の適用 |
 | `src-tauri/src/app/` / `agent.rs` | Tauri コマンド（`commands.rs`）・Claude 用の HTTP API（`api.rs`）・チャット・推敲案 |

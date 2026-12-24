@@ -705,7 +705,7 @@ async fn ui(State(c): S, h: HeaderMap, Json(mut f): Json<UiFocus>) -> Response {
 
 async fn export(State(c): S, h: HeaderMap, Json(r): Json<ExportReq>) -> Response {
     guard!(c, h);
-    blocking(move || crate::export::run(&c, &r.kind, r.from, r.to)).await
+    blocking(move || crate::export::run(&c, &r.kind, r.from, r.to, r.shift_media())).await
 }
 
 async fn memo(State(c): S, h: HeaderMap, Json(r): Json<MemoReq>) -> Response {

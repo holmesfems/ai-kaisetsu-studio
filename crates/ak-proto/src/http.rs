@@ -248,6 +248,15 @@ pub struct ExportReq {
     pub kind: String,
     pub from: Option<f64>,
     pub to: Option<f64>,
+    /// talk だけ: cue の時刻のずれに合わせて、RecWindow に差し込んだ録画を動かす（省くと true）。先に手で合わせた回は false
+    #[serde(default)]
+    pub shift_media: Option<bool>,
+}
+
+impl ExportReq {
+    pub fn shift_media(&self) -> bool {
+        self.shift_media.unwrap_or(true)
+    }
 }
 
 // ---------------------------------------------------------------- 攻略動画（guide_read / guide_update / guide_still / guide_coords）
@@ -575,4 +584,18 @@ pub struct VoiceSynthResp {
     pub lines: Vec<VoiceSynthLine>,
     /// まだ作れていない行の数
     pub pending: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// shift_media は省くと true（null も同じ）
+    #[test]
+    fn export_shift_media_defaults_to_true() {
+        let get = |v: &str| serde_json::from_str::<ExportReq>(v).unwrap().shift_media();
+        assert!(get(r#"{"kind":"talk"}"#));
+        assert!(get(r#"{"kind":"talk","shift_media":null}"#));
+        assert!(!get(r#"{"kind":"talk","shift_media":false}"#));
+    }
 }

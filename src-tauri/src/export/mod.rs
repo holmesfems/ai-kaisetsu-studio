@@ -7,6 +7,7 @@
 //! - 字幕だけの透過 .mov と .srt（字幕はモニターと同じ絵。Premiere の頭に置くだけで合う）
 
 pub mod audio;
+mod follow;
 pub mod subs;
 pub mod talk;
 pub mod video;
@@ -54,7 +55,8 @@ fn progress(core: &Core, task: &str, done: i64, total: i64, msg: &str) {
 
 /// 書き出しの入り口（画面のコマンドと Claude の HTTP API の両方から）。
 /// kind: talk / mov / mov_clean / se / mp4 / preview_mp4 / subs_mov / subs_srt / mix / rec_track / guide_audio
-pub fn run(core: &Arc<Core>, kind: &str, from: Option<f64>, to: Option<f64>) -> Result<Value> {
+/// shift_media: talk で、cue の時刻のずれに合わせて差し込んだ録画を動かす
+pub fn run(core: &Arc<Core>, kind: &str, from: Option<f64>, to: Option<f64>, shift_media: bool) -> Result<Value> {
     let range = match (from, to) {
         (None, None) => None,
         (Some(a), Some(b)) if b > a => Some((a, b)),
@@ -101,7 +103,7 @@ pub fn run(core: &Arc<Core>, kind: &str, from: Option<f64>, to: Option<f64>) -> 
     };
     let se_sig = if kind == "se" { core.guide_se_sig() } else { None };
     let res = match kind {
-        "talk" => export_talk(core),
+        "talk" => export_talk(core, shift_media),
         "mov" => export_overlay(core, false, range),
         "mov_clean" => export_overlay(core, true, range),
         "se" => export_se(core).inspect(|_| core.guide_se_record(se_sig)),

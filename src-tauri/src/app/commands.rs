@@ -380,7 +380,7 @@ pub async fn scenes(core: C<'_>) -> R<Vec<Scene>> {
 #[tauri::command]
 pub async fn export(core: C<'_>, kind: String, from: Option<f64>, to: Option<f64>) -> R<Value> {
     let c = core.inner().clone();
-    bg(move || crate::export::run(&c, &kind, from, to)).await
+    bg(move || crate::export::run(&c, &kind, from, to, true)).await
 }
 
 #[tauri::command]
