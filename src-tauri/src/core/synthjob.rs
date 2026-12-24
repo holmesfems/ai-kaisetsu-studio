@@ -799,7 +799,7 @@ mod tests {
     use std::sync::mpsc;
 
     fn line(id: &str, sp: &str) -> Line {
-        Line { id: id.into(), sp: sp.into(), text: format!("文{id}"), start: None, memo: String::new() }
+        Line { id: id.into(), sp: sp.into(), text: format!("文{id}"), start: None, gap_before: None, memo: String::new() }
     }
 
     fn script(ids: &[&str]) -> Script {

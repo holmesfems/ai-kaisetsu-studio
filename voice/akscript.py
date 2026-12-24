@@ -37,10 +37,15 @@ def _s(v):
     return "" if v is None else str(v)
 
 
+def _sec(v):
+    """秒の項目（start・gap_before）。数でなければ None"""
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def read_blocks(script_dir):
     """_order.json の順（そのあと残りの *.yaml を自然順）に台本を読む。
 
-    [{"file", "title", "notes", "lines": [{"id", "no"（ブロック内で 1 から）, "sp", "text", "start", "memo"}]}]
+    [{"file", "title", "notes", "lines": [{"id", "no"（ブロック内で 1 から）, "sp", "text", "start", "gap_before", "memo"}]}]
     """
     script_dir = Path(script_dir)
     present = _script_files(script_dir, ".yaml")
@@ -73,9 +78,8 @@ def read_blocks(script_dir):
             if lid in seen:
                 raise RuntimeError(f"id「{lid}」が重なっています：{seen[lid]} と {name}（AK Studio で開くと直ります）")
             seen[lid] = name
-            st = raw.get("start")
             lines.append({"id": lid, "no": i, "sp": _s(raw.get("sp")), "text": _s(raw.get("text")),
-                          "start": float(st) if isinstance(st, (int, float)) and not isinstance(st, bool) else None,
+                          "start": _sec(raw.get("start")), "gap_before": _sec(raw.get("gap_before")),
                           "memo": _s(raw.get("memo"))})
         blocks.append({"file": name, "title": _s(doc.get("title")) or name, "notes": _s(doc.get("notes")),
                        "lines": lines})
@@ -176,13 +180,14 @@ def selftest():
         (sd / "a.yaml").write_text(
             "title: 一つ目\nnotes: |-\n  メモ1\n  メモ2\nlines:\n"
             "  - id: l1a\n    sp: トーク2\n    start: 209.45\n    text: \"1:20\"\n    memo: |-\n      一行目\n      二行目\n"
-            "  - id: l2a\n    sp: トーク1\n    text: ｜銀杏《いちょう》ハル。\n", encoding="utf-8")
+            "  - id: l2a\n    sp: トーク1\n    gap_before: 1.5\n    text: ｜銀杏《いちょう》ハル。\n", encoding="utf-8")
         (sd / "_order.json").write_text(json.dumps(["a.yaml"]), encoding="utf-8")
         bl = read_blocks(sd)
         assert [b["file"] for b in bl] == ["a.yaml", "b2.yaml", "b10.yaml"], bl
         a = bl[0]
         assert a["notes"] == "メモ1\nメモ2" and a["lines"][0]["memo"] == "一行目\n二行目"
         assert a["lines"][0]["text"] == "1:20" and a["lines"][0]["start"] == 209.45 and a["lines"][1]["start"] is None
+        assert a["lines"][1]["gap_before"] == 1.5 and a["lines"][0]["gap_before"] is None
         assert bl[1]["lines"][0]["text"] == "yes" and bl[1]["lines"][0]["no"] == 1
         assert [l["no"] for l in a["lines"]] == [1, 2]
         l2 = a["lines"][1]

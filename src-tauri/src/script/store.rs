@@ -329,7 +329,7 @@ impl ScriptStore {
                     seen.insert(id.clone());
                     id
                 };
-                lines.push(Line { id, sp: rl.sp, text: rl.text, start: rl.start, memo: rl.memo });
+                lines.push(Line { id, sp: rl.sp, text: rl.text, start: rl.start, gap_before: rl.gap_before, memo: rl.memo });
             }
             let b = Block {
                 id: pb.map(|p| p.id.clone()).unwrap_or_else(|| new_id("b")),
@@ -720,7 +720,7 @@ mod tests {
     }
 
     fn line(id: &str, sp: &str, text: &str) -> Line {
-        Line { id: id.into(), sp: sp.into(), text: text.into(), start: None, memo: String::new() }
+        Line { id: id.into(), sp: sp.into(), text: text.into(), start: None, gap_before: None, memo: String::new() }
     }
 
     fn block(title: &str, lines: Vec<Line>, notes: &str) -> Block {
@@ -1298,7 +1298,7 @@ mod real_files {
             if let Some(p) = want.get(b.file.as_deref().unwrap()) {
                 assert_eq!(b.lines.len(), p.lines.len(), "{:?} の行数", b.file);
                 for (x, y) in b.lines.iter().zip(&p.lines) {
-                    assert_eq!((&x.sp, &x.text, x.start, &x.memo), (&y.sp, &y.text, y.start, &y.memo));
+                    assert_eq!((&x.sp, &x.text, x.start, x.gap_before, &x.memo), (&y.sp, &y.text, y.start, y.gap_before, &y.memo));
                 }
                 assert_eq!(b.notes, p.notes);
             }

@@ -267,7 +267,7 @@ mod tests {
                 title: "t".into(),
                 lines: lines
                     .iter()
-                    .map(|(id, sp, text)| Line { id: id.to_string(), sp: sp.to_string(), text: text.to_string(), start: None, memo: String::new() })
+                    .map(|(id, sp, text)| Line { id: id.to_string(), sp: sp.to_string(), text: text.to_string(), start: None, gap_before: None, memo: String::new() })
                     .collect(),
                 notes: String::new(),
             }],

@@ -105,7 +105,7 @@ fn gap_val(g: f64) -> f64 {
 
 /// 台本エディタのトラックビューと同じ並べ方。
 ///  1. 開始が書いてある行の順番が台本の順番と食い違っていたら、その区間を詰め直す
-///  2. 開始が無い行は、前の行の後ろに間隔（gap / block_gap）をあけて置く
+///  2. 開始が無い行は、前の行の後ろに間隔（行の gap_before。無ければ gap / block_gap）をあけて置く
 ///  3. 開始が書いてある行は動かさない。前の行と本当に重なるとき（前の行の長さが音声で分かっているとき）だけ、
 ///     前の行の終わりまで押し出す。間隔はここでは足さない（足すと、間隔の設定が台本を作ったときと違うだけで
 ///     全部の行が後ろへずれ、files/script.srt の cue＝演出の時刻と合わなくなる。issue 旧#4）
@@ -118,7 +118,10 @@ pub fn layout(s: &Script, analyses: &Analyses, gap: f64, block_gap: f64) -> Layo
     // 画面の並び（arr）: 各行の開始（有限でなければ None）
     let mut start: Vec<Option<f64>> = placed_lines.iter().map(|x| finite(x.l.start)).collect();
     let dur_of = |l: &Line| analyses.duration(l).unwrap_or_else(|| est_dur(l));
-    let gap_before = |first: bool, idx: usize| if idx == 0 { 0.0 } else if first { block_gap } else { gap };
+    // 行の前の間: 行に書いてあればそれ（負・有限でない値は無いもの）。無ければ最初の行 0、ブロックの頭 block_gap、ほかは gap
+    let gap_before = |x: &Placed, idx: usize| {
+        finite(x.l.gap_before).filter(|g| *g >= 0.0).unwrap_or(if idx == 0 { 0.0 } else if x.first { block_gap } else { gap })
+    };
 
     // 開始が書いてある行（arr の添字）と、それを開始の順（同じなら台本の順）に並べたもの
     let placed: Vec<usize> = (0..start.len()).filter(|&i| start[i].is_some()).collect();
@@ -137,7 +140,7 @@ pub fn layout(s: &Script, analyses: &Analyses, gap: f64, block_gap: f64) -> Layo
         for n in i..=k {
             let x = placed[n];
             if n > i {
-                t += gap_before(placed_lines[x].first, x);
+                t += gap_before(&placed_lines[x], x);
             }
             start[x] = Some(r3(t.max(0.0)));
             t += dur_of(placed_lines[x].l);
@@ -151,7 +154,8 @@ pub fn layout(s: &Script, analyses: &Analyses, gap: f64, block_gap: f64) -> Layo
     let mut out_start = vec![0.0; start.len()];
     for (idx, x) in placed_lines.iter().enumerate() {
         let v = match start[idx] {
-            None => r3((if idx == 0 { 0.0 } else { prev_end + gap_before(x.first, idx) }).max(0.0)),
+            // 最初の行の prev_end は 0（前の間を書けば、その秒から始まる）
+            None => r3((prev_end + gap_before(x, idx)).max(0.0)),
             Some(v) if v < 0.0 => 0.0,
             Some(v) if idx > 0 && prev_known && v < prev_end - 0.0005 => r3(prev_end),
             Some(v) => v,
@@ -188,6 +192,19 @@ pub fn layout(s: &Script, analyses: &Analyses, gap: f64, block_gap: f64) -> Layo
         .collect();
     let total = items.iter().fold(0.0, |m: f64, it| m.max(it.start + it.dur));
     Layout { items, starts, total }
+}
+
+/// 各行の実際の間（前の読み上げる行の終わりからの秒。最初の行は開始秒）。items は台本の順（`layout` の返り）
+pub fn gap_actuals(items: &[VoiceItem]) -> HashMap<String, f64> {
+    let mut prev_end = 0.0;
+    items
+        .iter()
+        .map(|it| {
+            let g = r3(it.start - prev_end);
+            prev_end = it.start + it.dur;
+            (it.line_id.clone(), g)
+        })
+        .collect()
 }
 
 /// 見積もった間隔（秒）。見本が足りないものは None（今の設定のまま）
@@ -236,7 +253,7 @@ mod tests {
     use crate::voice::analysis::Analysis;
 
     fn l(id: &str, text: &str, start: Option<f64>) -> Line {
-        Line { id: id.into(), sp: "トーク1".into(), text: text.into(), start, memo: String::new() }
+        Line { id: id.into(), sp: "トーク1".into(), text: text.into(), start, gap_before: None, memo: String::new() }
     }
 
     fn b(title: &str, lines: Vec<Line>) -> Block {
@@ -322,6 +339,64 @@ mod tests {
         let an = durs(&sc, &[("a1", 2.0), ("a2", 1.0), ("a3", 1.0)]);
         let st = starts_of(&layout(&sc, &an, 0.3, 1.0));
         assert!(st[0] < st[1] && st[1] < st[2]);
+    }
+
+    /// ブロック 2 つ・各 2 行（長さ 1 秒）。間は (行の添字, 秒)
+    fn four(gaps: &[(usize, f64)]) -> Script {
+        let mut lines = vec![l("1", "a1", None), l("2", "a2", None), l("3", "b1", None), l("4", "b2", None)];
+        for &(i, g) in gaps {
+            lines[i].gap_before = Some(g);
+        }
+        let rest = lines.split_off(2);
+        s(vec![b("A", lines), b("B", rest)])
+    }
+
+    fn lay(sc: &Script, d: f64) -> Vec<f64> {
+        let an = durs(sc, &[("a1", d), ("a2", d), ("b1", d), ("b2", d)]);
+        starts_of(&layout(sc, &an, 0.3, 1.0))
+    }
+
+    fn near(a: &[f64], b: &[f64]) {
+        assert!(a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9), "{a:?} != {b:?}");
+    }
+
+    #[test]
+    fn gap_before_shifts_only_from_that_line() {
+        near(&lay(&four(&[]), 1.0), &[0.0, 1.3, 3.3, 4.6]);
+        near(&lay(&four(&[(1, 1.5)]), 1.0), &[0.0, 2.5, 4.5, 5.8]);
+        // 声の長さが変わっても、指定した間は保たれる
+        near(&lay(&four(&[(1, 1.5)]), 2.0), &[0.0, 3.5, 6.5, 8.8]);
+        // ブロックの頭は block_gap の代わり
+        near(&lay(&four(&[(2, 6.0)]), 1.0), &[0.0, 1.3, 8.3, 9.6]);
+        // 最初の行はその秒から始まる。0 秒は詰める
+        near(&lay(&four(&[(0, 2.0)]), 1.0), &[2.0, 3.3, 5.3, 6.6]);
+        near(&lay(&four(&[(1, 0.0), (2, 0.0)]), 1.0), &[0.0, 1.0, 2.0, 3.3]);
+        // 負・有限でない値は無いもの
+        near(&lay(&four(&[(0, -1.0), (1, f64::NAN), (2, -0.5), (3, f64::INFINITY)]), 1.0), &[0.0, 1.3, 3.3, 4.6]);
+    }
+
+    #[test]
+    fn gap_before_is_ignored_on_lines_with_start() {
+        let mut sc = four(&[(1, 5.0), (2, 2.0)]);
+        sc.blocks[0].lines[1].start = Some(1.3);
+        // 2 行目は開始が固定で効かない。後ろの行は、その終わりから自分の前の間
+        near(&lay(&sc, 1.0), &[0.0, 1.3, 4.3, 5.6]);
+        // 重なって押し出すときは間を足さない
+        sc.blocks[0].lines[1].start = Some(0.5);
+        near(&lay(&sc, 1.0), &[0.0, 1.0, 4.0, 5.3]);
+        // 順番の食い違いを詰め直す区間では前の間を使う
+        let mut sc = four(&[(2, 2.0)]);
+        sc.blocks[0].lines[1].start = Some(9.0);
+        sc.blocks[1].lines[0].start = Some(3.0);
+        near(&lay(&sc, 1.0), &[0.0, 3.0, 6.0, 7.3]);
+    }
+
+    #[test]
+    fn actual_gaps_from_previous_end() {
+        let sc = four(&[(0, 2.0), (2, 6.0)]);
+        let an = durs(&sc, &[("a1", 1.0), ("a2", 1.0), ("b1", 1.0), ("b2", 1.0)]);
+        let g = gap_actuals(&layout(&sc, &an, 0.3, 1.0).items);
+        near(&[g["1"], g["2"], g["3"], g["4"]], &[2.0, 0.3, 6.0, 0.3]);
     }
 
     #[test]

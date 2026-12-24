@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 pub fn numbered(s: &Script, layout: &[crate::voice::layout::VoiceItem]) -> Value {
     let mut n = 0;
     let mut blocks = vec![];
+    let actual = crate::voice::layout::gap_actuals(layout);
     for b in &s.blocks {
         let mut lines = vec![];
         for l in &b.lines {
@@ -25,6 +26,13 @@ pub fn numbered(s: &Script, layout: &[crate::voice::layout::VoiceItem]) -> Value
                 "dur": lay.map(|x| (x.dur * 1000.0).round() / 1000.0),
                 "voiced": lay.map(|x| x.audio.is_some()).unwrap_or(false),
             });
+            if let Some(g) = l.gap_before {
+                o["gap_before"] = json!(g);
+            }
+            // 読み上げない行は並びに無いので付かない
+            if let Some(g) = actual.get(&l.id) {
+                o["gap_actual"] = json!(g);
+            }
             if !l.memo.is_empty() {
                 o["memo"] = json!(l.memo);
             }
@@ -356,7 +364,7 @@ pub fn apply_item(s: &mut Script, it: &mut ProposalItem, earlier: &[ProposalItem
             let (bi, pos) = place_at(s, it, earlier)?;
             let id = s.fresh_id("p");
             it.new_id = Some(id.clone());
-            let nl = Line { id, sp: it.sp.clone(), text: it.new_text.clone(), start: None, memo: String::new() };
+            let nl = Line { id, sp: it.sp.clone(), text: it.new_text.clone(), start: None, gap_before: None, memo: String::new() };
             s.blocks[bi].lines.insert(pos, nl);
         }
         "move" => {
@@ -394,7 +402,7 @@ pub fn apply_item(s: &mut Script, it: &mut ProposalItem, earlier: &[ProposalItem
             }
             s.blocks.insert(pos, Block { id: bid, file: None, title: it.new_text.clone(), lines: vec![], notes: it.notes.clone() });
             for pl in &it.lines {
-                let l = Line { id: s.fresh_id("p"), sp: pl.sp.clone(), text: pl.text.clone(), start: None, memo: pl.memo.clone() };
+                let l = Line { id: s.fresh_id("p"), sp: pl.sp.clone(), text: pl.text.clone(), start: None, gap_before: None, memo: pl.memo.clone() };
                 s.blocks[pos].lines.push(l);
             }
         }
@@ -425,7 +433,7 @@ mod line_tests {
     use crate::script::Block;
 
     fn script() -> Script {
-        let mk = |id: &str| Line { id: id.into(), sp: "トーク1".into(), text: id.into(), start: None, memo: String::new() };
+        let mk = |id: &str| Line { id: id.into(), sp: "トーク1".into(), text: id.into(), start: None, gap_before: None, memo: String::new() };
         let b = |id: &str, lines: Vec<Line>| Block { id: id.into(), file: None, title: id.into(), lines, notes: String::new() };
         Script { blocks: vec![b("b1", vec![mk("a"), mk("b")]), b("b2", vec![mk("c")])], ..Default::default() }
     }
@@ -461,8 +469,24 @@ mod line_tests {
 mod propose_tests {
     use super::*;
 
+    #[test]
+    fn numbered_shows_written_and_actual_gaps() {
+        let mut s = Script::default();
+        let mk = |id: &str, text: &str| Line { id: id.into(), sp: "トーク1".into(), text: text.into(), start: None, gap_before: None, memo: String::new() };
+        let mut lines = vec![mk("a", "あ"), mk("e", " "), mk("b", "い")];
+        lines[0].gap_before = Some(2.0);
+        s.blocks.push(Block { id: "b1".into(), file: None, title: "A".into(), lines, notes: String::new() });
+        let lay = crate::voice::layout::layout(&s, &crate::voice::analysis::Analyses::default(), 0.3, 1.0).items;
+        let v = numbered(&s, &lay);
+        let l = &v["blocks"][0]["lines"];
+        assert_eq!((l[0]["gap_before"].clone(), l[0]["gap_actual"].clone()), (json!(2.0), json!(2.0)));
+        assert!(l[1].get("gap_before").is_none() && l[1].get("gap_actual").is_none());
+        assert!(l[2].get("gap_before").is_none());
+        assert_eq!(l[2]["gap_actual"], 0.3);
+    }
+
     fn mk(id: &str, memo: &str) -> Line {
-        Line { id: id.into(), sp: "トーク1".into(), text: id.into(), start: None, memo: memo.into() }
+        Line { id: id.into(), sp: "トーク1".into(), text: id.into(), start: None, gap_before: None, memo: memo.into() }
     }
 
     fn script() -> Script {

@@ -2,6 +2,10 @@
 
 export type Line = { id: string, sp: string, text: string, start: number | null, 
 /**
+ * この行の前の間（秒）。無ければ全体の間隔（gap / block_gap）。start がある行では効かない
+ */
+gap_before?: number, 
+/**
  * Claude 向けのメモ。読み上げ・字幕には使わない
  */
 memo?: string, };
