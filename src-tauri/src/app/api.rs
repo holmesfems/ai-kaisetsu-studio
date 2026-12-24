@@ -107,6 +107,7 @@ pub async fn serve(core: Arc<Core>) {
         .route("/api/media/remove", post(media_remove))
         .route("/api/subs", get(subs_read))
         .route("/api/subs/set", post(subs_set))
+        .route("/api/gaps/set", post(gaps_set))
         .route("/api/reply", post(reply))
         .route("/api/agent/activity", post(agent_activity))
         .route("/api/chat/user", post(chat_user))
@@ -198,7 +199,14 @@ async fn status(State(c): S, h: HeaderMap) -> Response {
 async fn script(State(c): S, h: HeaderMap) -> Response {
     guard!(c, h);
     match c.script() {
-        Some(s) => ok(crate::script::ops::numbered(&s, &c.layout_guard())),
+        Some(s) => {
+            let mut v = crate::script::ops::numbered(&s, &c.layout_guard());
+            if let Some(d) = c.doc() {
+                v["gap"] = json!(d.gap);
+                v["block_gap"] = json!(d.block_gap);
+            }
+            ok(v)
+        }
         None => err(StatusCode::NOT_FOUND, crate::msg::NO_SCRIPT),
     }
 }
@@ -752,6 +760,12 @@ async fn subs_read(State(c): S, h: HeaderMap, Query(q): Query<ak_proto::http::Su
 async fn subs_set(State(c): S, h: HeaderMap, Json(r): Json<ak_proto::http::SubsSetReq>) -> Response {
     guard!(c, h);
     blocking(move || crate::subsops::set(&c, &r.items, &r.reason)).await
+}
+
+// ---------------------------------------------------------------- 行の前の間・全体の間隔
+async fn gaps_set(State(c): S, h: HeaderMap, Json(r): Json<ak_proto::http::GapsSetReq>) -> Response {
+    guard!(c, h);
+    blocking(move || crate::gapsops::set(&c, &r)).await
 }
 
 // ---------------------------------------------------------------- 効果音の設定（fx/se/bank.json）

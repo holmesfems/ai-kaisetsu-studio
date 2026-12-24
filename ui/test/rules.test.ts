@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { FIT_LABEL, NEST_DEFAULT, fitScale, free, groupSpan, newTrack, nestMap, windowBoxOf, windowSpan } from "../src/logic/nest.ts";
 import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS, insertPlacement, insertTrack, newMainTrack } from "../src/logic/media.ts";
+import { cueDrift } from "../src/logic/voice.ts";
 import { cleanOverrides, mergeOverride, stripAuto } from "../src/logic/overrides.ts";
 import { TRANS_DEFAULT_DUR, normalizeTransitions, transDur, transitionSpan } from "../src/logic/trans.ts";
 
@@ -15,6 +16,18 @@ const nearArr = (a: number[], b: number[], m = "") => {
   assert.equal(a.length, b.length, m);
   a.forEach((x, i) => near(x, b[i], `${m}[${i}]`));
 };
+
+test("cue とのずれ（Rust の cue_drift と同じ）", () => {
+  assert.ok(R.cue_drift.length >= 10);
+  for (const c of R.cue_drift) {
+    const items = c.voice.map((v: any) => ({ line_id: `l${v.n}`, n: v.n, sp: "", text: "", start: v.start, dur: 1, audio: null, block: "", key: "" }));
+    const r = cueDrift(items, c.cues.map((start: number) => ({ start })));
+    const m = JSON.stringify([c.voice, c.cues]);
+    near(r.max, c.out.max, `max ${m}`);
+    assert.deepEqual([r.ok, r.nLines, r.nCues], [c.out.ok, c.out.nLines, c.out.nCues], m);
+    assert.deepEqual(r.offs, c.out.offs, m);
+  }
+});
 
 test("表が読めている", () => {
   for (const k of ["group_span", "nest_map", "window_box", "clean_overrides"]) assert.ok(R[k].length >= 10, k);

@@ -503,6 +503,40 @@ pub struct SubsSetReq {
     pub reason: String,
 }
 
+// ---------------------------------------------------------------- 行の前の間（gaps_set）
+
+/// 1 行の「前の間」の指定（`gaps_set`）
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[schemars(extend("required" = ["line", "gap"]))]
+pub struct GapsSetItem {
+    /// 行の指し方（行の id か通し番号。"#12" でもよい）
+    #[serde(default)]
+    #[schemars(extend("type" = ["integer", "string"]))]
+    pub line: Value,
+    /// この行の前の間（秒。0 以上）。null で外す（全体の gap / block_gap に戻る）。型は本体で確かめる
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value", extend("oneOf" = [{"type": "number"}, {"type": "null"}]))]
+    pub gap: Option<Value>,
+}
+
+/// 行の前の間と全体の間隔を直す（`gaps_set`）。items・gap・block_gap のどれかは要る。1 件でも断れば何も書かない
+#[derive(Deserialize, Serialize, JsonSchema, Default)]
+pub struct GapsSetReq {
+    #[serde(default)]
+    pub items: Vec<GapsSetItem>,
+    /// 全体のセリフの間隔（秒。0 以上）。変えないなら省く
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub gap: Option<Value>,
+    /// 全体のブロックの間隔（秒。0 以上）。変えないなら省く
+    #[serde(default, deserialize_with = "given", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub block_gap: Option<Value>,
+    /// 直した理由（画面の知らせに出す）
+    #[serde(default)]
+    pub reason: String,
+}
+
 // ---------------------------------------------------------------- 声の作成（voice_synth）
 
 /// 声（音声）をまとめて作る（`voice_synth`）。作るのは AK Studio の裏の仕事で、この呼び出しは終わるまで（最大 `wait` 秒）待つ

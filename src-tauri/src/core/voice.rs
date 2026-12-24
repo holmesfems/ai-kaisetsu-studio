@@ -392,7 +392,7 @@ mod tests {
     use crate::voice::key::vkey;
 
     fn line(id: &str, text: &str) -> Line {
-        Line { id: id.into(), sp: "トーク1".into(), text: text.into(), start: None, memo: String::new() }
+        Line { id: id.into(), sp: "トーク1".into(), text: text.into(), start: None, gap_before: None, memo: String::new() }
     }
 
     fn script(lines: Vec<Line>) -> Script {

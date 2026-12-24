@@ -3,6 +3,8 @@
 //! 式を変えたときは AK_UPDATE_FIXTURES=1 で作り直し、npm test も通す。
 
 use crate::core::{clean_overrides, merge_override, window_box};
+use crate::gapsops::cue_drift;
+use crate::voice::layout::VoiceItem;
 use crate::mediaops::{fit_scale, free, insert_track, new_nest_track, new_track};
 use crate::project::{EditTrans, MediaClip, Nest, Track, Trans};
 use crate::render::cache::group_span;
@@ -396,6 +398,41 @@ fn tracks_cases() -> Value {
     json!({"main": main, "nest": nest, "insert": insert, "free": free_cases, "fit_scale": fit})
 }
 
+/// 声の並びと cue の食い違い。画面の cueDrift と縛る
+fn cue_drift_cases() -> Value {
+    // (声の (開始, 通し番号), cue の開始)
+    type C = (Vec<(f64, usize)>, Vec<f64>);
+    let three = || vec![(0.0, 1), (2.3, 2), (4.6, 3)];
+    let cases: Vec<C> = vec![
+        (three(), vec![0.0, 2.3, 4.6]),
+        (three(), vec![0.0, 2.3, 4.62]),
+        (three(), vec![0.0, 2.3, 4.66]),
+        (three(), vec![0.0, 1.6, 3.9]),
+        (three(), vec![1.0, 2.3, 4.6]),
+        (three(), vec![0.0, 2.3]),
+        (three(), vec![0.0, 2.3, 4.6, 8.0]),
+        (three(), vec![]),
+        (vec![], vec![0.0]),
+        (vec![], vec![]),
+        // 開始の順に比べる（台本の順と違う・同じ開始は通し番号の順）
+        (vec![(5.0, 1), (0.0, 2), (5.0, 3)], vec![0.0, 5.0, 6.0]),
+        (vec![(5.0, 3), (5.0, 1)], vec![4.0, 5.0]),
+    ];
+    Value::Array(
+        cases
+            .into_iter()
+            .map(|(voice, cues)| {
+                let items: Vec<VoiceItem> = voice
+                    .iter()
+                    .map(|&(start, n)| VoiceItem { line_id: format!("l{n}"), n, sp: String::new(), text: String::new(), start, dur: 1.0, audio: None, block: String::new(), key: String::new() })
+                    .collect();
+                let out = cue_drift(&items, &cues);
+                json!({"voice": voice.iter().map(|&(start, n)| json!({"start": start, "n": n})).collect::<Vec<_>>(), "cues": cues, "out": out})
+            })
+            .collect(),
+    )
+}
+
 fn media_exts() -> Value {
     json!({"image": IMAGE_EXTS, "video": VIDEO_EXTS, "audio": AUDIO_EXTS})
 }
@@ -415,6 +452,7 @@ fn rules_fixture() {
         "tracks": tracks_cases(),
         "media_exts": media_exts(),
         "merge_override": merge_override_cases(),
+        "cue_drift": cue_drift_cases(),
     });
     let text = serde_json::to_string_pretty(&v).unwrap();
     let path = fixture("ui_rules.json");

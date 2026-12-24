@@ -588,7 +588,8 @@ ${ca.name} → ${cb.name}
                       player.seek(it.start);
                       return;
                     }
-                    editScript((s) => moveLineTo(s, it.line_id, p.start));
+                    const starts = new Map(useS.getState().layout.map((x) => [x.line_id, x.start]));
+                    editScript((s) => moveLineTo(s, it.line_id, p.start, starts));
                   },
                 )
               }

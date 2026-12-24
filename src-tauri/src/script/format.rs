@@ -15,6 +15,10 @@ pub struct Line {
     pub sp: String,
     pub text: String,
     pub start: Option<f64>,
+    /// この行の前の間（秒）。無ければ全体の間隔（gap / block_gap）。start がある行では効かない
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gap_before: Option<f64>,
     /// Claude 向けのメモ。読み上げ・字幕には使わない
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub memo: String,
@@ -217,14 +221,14 @@ pub fn parse_md(text: &str) -> Parsed {
                     }
                 }
             }
-            lines.push(Line { id: new_id("l"), sp: norm_sp(&sp), text: tx, start, memo });
+            lines.push(Line { id: new_id("l"), sp: norm_sp(&sp), text: tx, start, gap_before: None, memo });
             continue;
         }
         if raw.contains('\t') {
             let mut it = raw.split('\t');
             let sp = it.next().unwrap_or("");
             let rest: Vec<&str> = it.collect();
-            lines.push(Line { id: new_id("l"), sp: norm_sp(sp), text: rest.join(" ").trim().to_string(), start: None, memo: String::new() });
+            lines.push(Line { id: new_id("l"), sp: norm_sp(sp), text: rest.join(" ").trim().to_string(), start: None, gap_before: None, memo: String::new() });
             continue;
         }
         notes.push(raw.to_string());
@@ -313,7 +317,7 @@ fn put(o: &mut String, lead: &str, indent: usize, key: &str, v: &str) {
     o.push('\n');
 }
 
-/// 開始秒（小数 3 桁まで・末尾の 0 は落とす。整数でも `3.0` と書いて数として読ませる）
+/// 開始秒・前の間（小数 3 桁まで・末尾の 0 は落とす。整数でも `3.0` と書いて数として読ませる）
 fn fmt_start(v: f64) -> Option<String> {
     if !v.is_finite() {
         return None;
@@ -345,6 +349,9 @@ pub fn to_yaml(b: &Block) -> String {
         if let Some(s) = l.start.and_then(fmt_start) {
             o += &format!("    start: {s}\n");
         }
+        if let Some(g) = l.gap_before.and_then(fmt_start) {
+            o += &format!("    gap_before: {g}\n");
+        }
         put(&mut o, "    ", 4, "text", &l.text);
         if !l.memo.is_empty() {
             put(&mut o, "    ", 4, "memo", &l.memo);
@@ -361,6 +368,7 @@ pub(super) struct RawLine {
     pub(super) sp: String,
     pub(super) text: String,
     pub(super) start: Option<f64>,
+    pub(super) gap_before: Option<f64>,
     pub(super) memo: String,
 }
 
@@ -376,6 +384,16 @@ fn yscalar(v: Option<&serde_yaml_ng::Value>) -> Option<String> {
         Y::String(s) => Some(s.clone()),
         Y::Number(n) => Some(n.to_string()),
         Y::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// 秒の項目（start・gap_before）: 数か、数として読める文字列
+fn ysec(v: Option<&serde_yaml_ng::Value>) -> Option<f64> {
+    use serde_yaml_ng::Value as Y;
+    match v? {
+        Y::Number(n) => n.as_f64(),
+        Y::String(s) => s.trim().parse::<f64>().ok(),
         _ => None,
     }
 }
@@ -401,16 +419,12 @@ pub(super) fn parse_yaml(text: &str, file: &str) -> Result<RawBlock> {
                 let Y::Mapping(lm) = it else {
                     return Err(anyhow!("台本 {file} を読めません（lines の {} つ目が「キー: 値」の形ではありません）", i + 1));
                 };
-                let start = match lm.get("start") {
-                    Some(Y::Number(n)) => n.as_f64(),
-                    Some(Y::String(s)) => s.trim().parse::<f64>().ok(),
-                    _ => None,
-                };
                 lines.push(RawLine {
                     id: yscalar(lm.get("id")).filter(|s| !s.is_empty()),
                     sp: norm_sp(&yscalar(lm.get("sp")).unwrap_or_default()),
                     text: yscalar(lm.get("text")).unwrap_or_default(),
-                    start,
+                    start: ysec(lm.get("start")),
+                    gap_before: ysec(lm.get("gap_before")),
                     memo: yscalar(lm.get("memo")).unwrap_or_default(),
                 });
             }
@@ -426,7 +440,7 @@ mod tests {
     use std::path::Path;
 
     fn line(id: &str, sp: &str, text: &str) -> Line {
-        Line { id: id.into(), sp: sp.into(), text: text.into(), start: None, memo: String::new() }
+        Line { id: id.into(), sp: sp.into(), text: text.into(), start: None, gap_before: None, memo: String::new() }
     }
 
     fn block(title: &str, lines: Vec<Line>, notes: &str) -> Block {
@@ -581,10 +595,33 @@ lines: []
             lines: r
                 .lines
                 .into_iter()
-                .map(|l| Line { id: l.id.unwrap(), sp: l.sp, text: l.text, start: l.start, memo: l.memo })
+                .map(|l| Line { id: l.id.unwrap(), sp: l.sp, text: l.text, start: l.start, gap_before: l.gap_before, memo: l.memo })
                 .collect(),
         };
         assert_eq!(to_yaml(&b), text.replace("\r\n", "\n"));
+    }
+
+    #[test]
+    fn gap_before_is_written_after_start_only_when_set() {
+        let mut a = line("l1", "トーク1", "あ");
+        a.start = Some(2.0);
+        a.gap_before = Some(1.5);
+        let mut b2 = line("l2", "トーク2", "い");
+        b2.gap_before = Some(6.0);
+        b2.memo = "め".into();
+        let out = to_yaml(&block("題", vec![a, b2, line("l3", "トーク1", "う")], ""));
+        assert_eq!(
+            out,
+            "title: 題\nlines:\n  - id: l1\n    sp: トーク1\n    start: 2.0\n    gap_before: 1.5\n    text: あ\n  - id: l2\n    sp: トーク2\n    gap_before: 6.0\n    text: い\n    memo: め\n  - id: l3\n    sp: トーク1\n    text: う\n"
+        );
+        let r = parse_yaml(&out, "x.yaml").unwrap();
+        assert_eq!(r.lines.iter().map(|l| l.gap_before).collect::<Vec<_>>(), [Some(1.5), Some(6.0), None]);
+        // 引用符つきの数も読む。数でないものは無いもの。小数 3 桁まで
+        let r = parse_yaml("lines:\n  - text: a\n    gap_before: \"0.75\"\n  - text: b\n    gap_before: x\n", "x.yaml").unwrap();
+        assert_eq!(r.lines.iter().map(|l| l.gap_before).collect::<Vec<_>>(), [Some(0.75), None]);
+        let mut c = line("l1", "トーク1", "あ");
+        c.gap_before = Some(1.23456);
+        assert!(to_yaml(&block("題", vec![c], "")).contains("gap_before: 1.235\n"));
     }
 
     // ---- id

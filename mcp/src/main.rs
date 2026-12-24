@@ -10,7 +10,7 @@
 // tools() の json! が長くなったので、マクロの展開の深さを広げる
 #![recursion_limit = "256"]
 
-use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, SubsSetReq, UiFocus, VoiceSynthReq};
+use ak_proto::http::{ApplyReq, ClipIdReq, ClipsQ, ExportReq, GapsSetReq, GuideCoordsReq, GuidePatch, GuideStillReq, MarkAddReq, MarkResolveReq, MarksQ, MediaPatch, MemoReq, ProposeReq, ReplyReq, SeSet, SheetReq, StillReq, SubsSetReq, UiFocus, VoiceSynthReq};
 use ak_proto::schema::input_schema;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -36,9 +36,11 @@ const INSTRUCTIONS: &str = r#"AK Studio（解説動画の編集アプリ）と�
   ユーザーがはっきり「直接直して」と言ったときだけ script_apply。セリフの数字・事実は、データのスキルが入っていればそれで確かめること。
   行には memo（ユーザーが書いた演出のためのメモ。読み上げない・字幕に出さない）がついていることがある。演出を作る・直すときに必ず参考にし、
   たとえば「ここで実際のPUメンバーを出す」なら、その演出を出すこと。メモは、ユーザーに頼まれたときだけ script_propose の kind: memo で直す（勝手に直さない）。書き出し（export talk）は files/script_memo.json（cue・sp・text・memo の配列）にも書く。
-  台本のファイルは script/<名前>.yaml（ブロックごと。title・notes・lines の id/sp/start/text/memo。書式は docs/script-format.md）。
+  台本のファイルは script/<名前>.yaml（ブロックごと。title・notes・lines の id/sp/start/gap_before/text/memo。書式は docs/script-format.md）。
   行は id で指す。直しても id は変わらない。声のアクセント・抑揚の手直し（_voice.json・_voice_params.json）は行の id が鍵で、
   文や話者を直すと使われなくなる（script_read の adjusted は、今の文で手直しが効いている行）。ファイルを直接編集するより script_propose を使うこと。
+- 行の間（章の頭や見せ場のあとの「間」）: gaps_set で行の前の間（秒。null で既定に戻す）と全体の gap / block_gap を直す。script_read の gap_before は指定した間、gap_actual は実際の間。開始秒（start）が固定された行には効かない。
+  間を変えると演出の cue とずれるので、返りの cues を見る（export talk を書き出すと演出が新しい時刻を読む）。
 - 素材（立ち絵・録画・BGM・画像）: media_list / media_add / media_update / media_remove で、AK Studio の素材トラックに置く。
   **立ち絵や録画を演出のコード（fx/*.py）に描き込まないこと**（演出のコードは、テロップ・図・表などのデータ演出だけ）。
   立ち絵は image のトラック（「立ち絵」）、録画は RecWindow の窓に入れるなら media_add の nest にその RecWindow のクリップのキー。
@@ -170,12 +172,14 @@ fn tools() -> Value {
     json!([
         {"name": "studio_status", "description": "AK Studio の今の状況（開いている回、再生位置・シーン・今のセリフ、画面に出ている演出クリップ、演出エンジンの状態、保留中の推敲案。pending_items は採否を待っている項目の数（画面のバッジと同じ）、pending_proposals は保留の項目がある案の数）",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "script_read", "description": "台本を通し番号つきで読む（ブロック・行の id・話者・文・開始秒・長さ・音声の有無・アクセントや抑揚の手直しが効いているか（adjusted）、構成メモ。行にユーザーのメモ memo があれば付く。memo は演出のための参考情報で読み上げない。演出を作る・直すときに必ず参考にする）",
+        {"name": "script_read", "description": "台本を通し番号つきで読む（ブロック・行の id・話者・文・開始秒・長さ・音声の有無・指定した前の間 gap_before（指定した行だけ）と実際の間 gap_actual・全体の gap と block_gap・アクセントや抑揚の手直しが効いているか（adjusted）、構成メモ。行にユーザーのメモ memo があれば付く。memo は演出のための参考情報で読み上げない。演出を作る・直すときに必ず参考にする）",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "script_propose", "description": "台本の推敲案を出す。ユーザーが AK Studio の画面で差分を見て1件ずつ採用・不採用を決める（結果はチャットで届く。届くのは採用・適用できずの案だけで、不採用は届かない。不採用なら、ユーザーが別に条件を伝える）。行の文のほか、行のメモ（memo）・ブロックのメモ（notes）・ブロックの追加／削除／改名（block_add / block_delete / block_rename）・行の移動（move）も出せる。台本の YAML や _order.json は直接書かない。同じ行の後ろに複数足す・動かすときは items の順に並ぶ。台本（script/）の無い回でも、block_add の案を出せば採用したときに台本ができる",
          "inputSchema": input_schema::<ProposeReq>()},
         {"name": "script_apply", "description": "台本を直接書き換える（ユーザーが「直接直して」と頼んだときだけ。ふだんは script_propose）。台本（script/）の無い回でも、block_add で台本ができる",
          "inputSchema": input_schema::<ApplyReq>()},
+        {"name": "gaps_set", "description": "行の前の間（秒）と全体の間隔（gap: セリフの間隔・block_gap: ブロックの間隔）を直して保存する（画面で元に戻せる）。items の gap は null で既定（全体の間隔）に戻す。行の id・声・アクセントの手直しは変わらず、声の長さが変わっても指定した間は保たれる。開始秒（start）が固定された行には効かない（返りの fixed_start と warnings）。items・gap・block_gap のどれかは要る。1 件でも不正（行が無い・読み上げない行・同じ行が 2 回・負の値・数でない）なら何も書かずに理由を返す。返りは lines（直した行の前後の開始秒 start_before / start_after と実際の間 gap_actual）・total（全体の長さの変化）・gap / block_gap の前後・cues（演出の cue の表 files/script_cues.json との食い違い。無ければ null）・warnings",
+         "inputSchema": input_schema::<GapsSetReq>()},
         {"name": "voice_synth", "description": "声（音声）をまとめて作る。作るのは AK Studio の裏の仕事（声のエンジンへ 1 行ずつ。画面の試聴・再生しながらの作成が先に割り込む）で、終わるまで最大 wait 秒待つ。lines（script_read の通し番号 n か行の id の配列）を省くと、今の調整で声がまだ無い行を全部作る。返りの state: done=頼んだ行は全部終わった / running=まだ作っている（もう一度呼んで待つ）/ stopped=止まった（声のエンジンのエラーが続いた・画面で中止など。**呼び直さず、reason をユーザーに知らせる**）。行ごとに n・id・duration（秒）・unread（読めなかった言葉）・error、まだの行の数が pending",
          "inputSchema": input_schema::<VoiceSynthReq>()},
         {"name": "memo_write", "description": "台本の構成メモ（script/_memo.md）を書き換える",
@@ -331,6 +335,7 @@ fn call_tool(name: &str, a: &Value) -> Value {
             api("GET", &format!("/api/subs{q}"), None, 60)
         }
         "subs_set" => api("POST", "/api/subs/set", Some(a.clone()), 60),
+        "gaps_set" => api("POST", "/api/gaps/set", Some(a.clone()), 30),
         "se_list" => api("GET", "/api/se", None, 60),
         "se_set" => api("POST", "/api/se/set", Some(a.clone()), 600),
         "render_still" => match api("POST", "/api/still", Some(a.clone()), 120) {
@@ -670,9 +675,10 @@ mod tests {
     fn generated_schemas_keep_property_names_and_required() {
         let t = tools();
         // (ツール, properties, required)。手書きだった頃の値
-        let table: [(&str, &[&str], &[&str]); 20] = [
+        let table: [(&str, &[&str], &[&str]); 21] = [
             ("voice_synth", &["lines", "wait"], &[]),
             ("subs_set", &["items", "reason"], &["items"]),
+            ("gaps_set", &["block_gap", "gap", "items", "reason"], &[]),
             ("script_propose", &["items", "note", "title"], &["items"]),
             ("script_apply", &["items", "title"], &["items"]),
             ("memo_write", &["memo"], &["memo"]),
@@ -709,6 +715,21 @@ mod tests {
         let kinds = &tool(&t, "export")["inputSchema"]["properties"]["kind"]["enum"];
         assert_eq!(kinds.as_array().unwrap().len(), 11);
         assert_eq!(tool(&t, "render_still")["inputSchema"]["properties"]["solo"]["description"], "このクリップだけを描く");
+    }
+
+    /// 行の間のツール: 1 件は line と gap が必須（gap は null も可）、全体の間隔は数。説明（INSTRUCTIONS）に出ている
+    #[test]
+    fn gaps_tool_schema() {
+        let t = tools();
+        let p = &tool(&t, "gaps_set")["inputSchema"]["properties"];
+        let item = &p["items"]["items"];
+        assert_eq!(names(item, "properties"), ["gap", "line"]);
+        assert_eq!(names(item, "required"), ["gap", "line"]);
+        assert_eq!(item["properties"]["gap"]["oneOf"], json!([{"type": "number"}, {"type": "null"}]));
+        assert_eq!(item["properties"]["line"]["type"], json!(["integer", "string"]));
+        assert_eq!(p["gap"]["type"], "number");
+        assert_eq!(p["block_gap"]["type"], "number");
+        assert!(INSTRUCTIONS.contains("gaps_set"));
     }
 
     /// 字幕のツール: subs_read の引数は配列、subs_set の 1 件は line が必須で、説明（INSTRUCTIONS）に出ている

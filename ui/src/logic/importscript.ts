@@ -17,7 +17,7 @@ export interface ImportPick {
  * 取り込み元の台本 src から、選んだブロック・行を dst の末尾に足す（dst を直接書き換える。editScript の中で呼ぶ）。
  * 行は新しい id になり、アクセント・抑揚の手直しは新しい id に中身ごと写す（sp・text が同じなのでそのまま効く）。
  * 今の文に効いていない古い手直し（文を直す前のもの）は写さない。
- * 開始時刻（start）は null にする。src は書き換えない。
+ * 開始時刻（start）は null にする（前の間 gap_before は写す）。src は書き換えない。
  */
 export function importScript(
   dst: Script,
@@ -47,6 +47,7 @@ export function importScript(
       .map((l) => {
         const id = fresh("l");
         const nl: Script["blocks"][number]["lines"][number] = { id, sp: l.sp, text: l.text, start: null };
+        if (l.gap_before != null) nl.gap_before = l.gap_before;
         if (pick.memo && l.memo) nl.memo = l.memo;
         const v = voiceOf(src, l) != null ? src.voice[l.id] : undefined;
         if (v) { dst.voice[id] = structuredClone(v); res.voice++; }

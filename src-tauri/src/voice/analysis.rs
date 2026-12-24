@@ -255,7 +255,7 @@ mod tests {
     use crate::script::format::Block;
 
     fn line(text: &str) -> Line {
-        Line { id: "l1".into(), sp: "トーク1".into(), text: text.into(), start: None, memo: String::new() }
+        Line { id: "l1".into(), sp: "トーク1".into(), text: text.into(), start: None, gap_before: None, memo: String::new() }
     }
 
     fn script(l: Line) -> Script {

@@ -175,6 +175,8 @@ guide/               攻略動画の純粋な部分
   plan.rs  layer.rs  map.rs  patch.rs  read.rs  still.rs  undo.rs  audio.rs
   fx_stub.py         攻略動画の回の fx/guide_fx.py のひな形
 project.rs  mediaops.rs  sebank.rs  syncman.rs  agent.rs  chatimg.rs
+subsops.rs         セリフごとの字幕の読み書き（MCP の subs_*）
+gapsops.rs         行の前の間・全体の間隔の直し（MCP の gaps_set）と、並びと cue の食い違い（cue_drift）
 msg.rs               何か所からも使う文言
 settings/
   mod.rs             設定の読み書き

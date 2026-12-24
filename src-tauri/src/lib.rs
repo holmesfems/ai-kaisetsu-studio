@@ -6,6 +6,7 @@ mod build_info;
 mod chatimg;
 pub mod core;
 mod export;
+mod gapsops;
 mod guide;
 mod mediaops;
 mod msg;

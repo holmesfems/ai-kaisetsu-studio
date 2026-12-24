@@ -32,6 +32,7 @@ function studioTool(name: string, e: ToolCall): string | null {
     case 'script_read': return '台本を読んでいます'
     case 'script_propose': return '推敲案を書いています'
     case 'script_apply': return '台本を直しています'
+    case 'gaps_set': return '行の間を直しています'
     case 'render_still': return '確認画像を描いています'
     case 'render_sheet': return '確認画像を並べて描いています'
     case 'sync_report': return '同期点を調べています'
